@@ -1,0 +1,51 @@
+#!/bin/sh
+# Aris pre-commit hook
+#
+# 1) file size check: 32 KB remind / 40 KB warn / 48 KB block
+# 2) docs self check: tools/docs_check.py (warn only, does not block)
+#
+# enable once per clone:
+#     git config core.hooksPath .githooks
+#
+# bypass (not recommended, leaves no record):
+#     git commit --no-verify
+
+set -u
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+cd "$ROOT" || exit 0
+
+# pick an interpreter: bundled runtime first, then system python
+PY=""
+if [ -x "runtime/python.exe" ]; then
+    PY="runtime/python.exe"
+elif [ -x "runtime/python" ]; then
+    PY="runtime/python"
+elif command -v python >/dev/null 2>&1; then
+    PY="python"
+elif command -v python3 >/dev/null 2>&1; then
+    PY="python3"
+fi
+
+if [ -z "$PY" ]; then
+    echo "[pre-commit] no python interpreter found, skipping checks"
+    exit 0
+fi
+
+FAILED=0
+
+echo "--- [1/2] file size check ---"
+"$PY" tools/size_check.py || FAILED=1
+
+echo ""
+echo "--- [2/2] docs self check ---"
+"$PY" tools/docs_check.py || echo "[pre-commit] docs check reported issues (not blocking)"
+
+echo ""
+if [ "$FAILED" -ne 0 ]; then
+    echo "[pre-commit] BLOCKED by file size check"
+    exit 1
+fi
+
+echo "[pre-commit] OK"
+exit 0
