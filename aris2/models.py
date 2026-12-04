@@ -255,17 +255,25 @@ class Node:
 
 # --------------------------------------------------------------------------- Task
 
-_TASK_KEYS = {"id", "name", "nodes", "retry", "enabled"}
+_TASK_KEYS = {"id", "name", "nodes", "retry", "enabled", "preamble"}
 
 
 @dataclass
 class Task:
-    """一个任务 = 一个区域。区域里放节点，**不再套区域**（doc/14 v0.2 决策 7）。"""
+    """一个任务 = 一个区域 = 一个**一级函数**。
+
+    区域里放节点（节点 = 嵌在任务函数里的**二级函数**），**不再套区域**（doc/14 v0.2 决策 7）。
+
+    ``preamble`` 是**任务体的开头部分**：在节点函数定义之前执行。
+    在这里 ``import`` 的库、声明的变量，任务里的所有节点都能直接用（闭包）；
+    节点想改它们用 ``nonlocal``。
+    """
 
     id: str
     name: str
     nodes: List[Node] = field(default_factory=list)
-    #: 任务失败后重跑几次。已完成的节点靠节点自己读 `is_done()` 跳过。
+    #: 任务级代码（任务函数的函数体开头，节点定义之前）。空 = 没有。
+    preamble: str = ""
     retry: int = 0
     enabled: bool = True
     _extra: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -285,6 +293,7 @@ class Task:
             id=_get_str(d, "id", where, required=True) or "",
             name=_get_str(d, "name", where, default="") or "",
             nodes=nodes,
+            preamble=_get_str(d, "preamble", where, default="") or "",
             retry=_get_int(d, "retry", where, 0),
             enabled=_get_bool(d, "enabled", where, True),
             _extra=_extra_of(d, _TASK_KEYS),
@@ -294,6 +303,7 @@ class Task:
         base = {
             "id": self.id,
             "name": self.name,
+            "preamble": self.preamble,
             "retry": self.retry,
             "enabled": self.enabled,
             "nodes": [n.to_dict() for n in self.nodes],
@@ -432,13 +442,21 @@ class Schedule:
 
 _CHAIN_KEYS = {
     "schema", "id", "name", "kind", "enabled", "schedule", "next_run",
-    "created_at", "updated_at", "tasks",
+    "created_at", "updated_at", "tasks", "preamble",
 }
 
 
 @dataclass
 class Chain:
-    """一条任务链。
+    """一条任务链 = **一个脚本**。
+
+    层级就是 Python 的层级：
+
+    - ``preamble`` = **脚本位置**的代码，链级作用域执行一次。
+      在这里 ``import`` 的库、声明的变量，**所有任务、所有节点都能直接用**；
+      节点里用 ``global`` 就能改它。
+    - 任务 = 一级函数（``Task.preamble`` 是它的函数体开头）。
+    - 节点 = 二级函数，嵌在任务函数里。
 
     ``kind == "temp"`` 的是临时链：和正常链**同目录、同格式、同一套读写**，
     只是运行成功后由执行器清掉、失败留存（doc/14 v0.4 决策 8）。
@@ -447,6 +465,8 @@ class Chain:
     id: str
     name: str
     tasks: List[Task] = field(default_factory=list)
+    #: 链级代码（脚本位置）。空 = 没有。
+    preamble: str = ""
     kind: str = KIND_NORMAL
     enabled: bool = True
     schedule: Schedule = field(default_factory=Schedule)
@@ -481,6 +501,7 @@ class Chain:
             id=_get_str(d, "id", where, required=True) or "",
             name=_get_str(d, "name", where, default="") or "",
             tasks=tasks,
+            preamble=_get_str(d, "preamble", where, default="") or "",
             kind=_get_str(d, "kind", where, default=KIND_NORMAL) or KIND_NORMAL,
             enabled=_get_bool(d, "enabled", where, True),
             schedule=Schedule.from_dict(d.get("schedule"), "%s.schedule" % where),
@@ -498,6 +519,7 @@ class Chain:
             "name": self.name,
             "kind": self.kind,
             "enabled": self.enabled,
+            "preamble": self.preamble,
             "schedule": self.schedule.to_dict(),
             "next_run": self.next_run,
             "created_at": self.created_at,

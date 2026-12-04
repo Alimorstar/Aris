@@ -78,11 +78,11 @@ class ChainApiTest(unittest.TestCase):
 
     def test_clone_as_temp(self):
         c = chain([task("t1", [
-            node("n1", "new_id = chain.clone_as_temp(next_run='2030-01-01T08:00:00')"),
+            node("n1", "var.set('new_id', chain.clone_as_temp(next_run='2030-01-01T08:00:00'))"),
         ])])
         result, bridge, _, runner, _ = run(c)
         self.assertEqual(result.status, CHAIN_OK)
-        new_id = runner._ns["new_id"]
+        new_id = runner._ns["__vars__"][""]["new_id"]
         self.assertNotEqual(new_id, "chain-1")
         clone = bridge.chains[new_id]
         self.assertEqual(clone.kind, KIND_TEMP)
@@ -92,19 +92,20 @@ class ChainApiTest(unittest.TestCase):
         self.assertEqual(len(clone.id), 36)
 
     def test_clone_as_temp_without_next_run(self):
-        c = chain([task("t1", [node("n1", "new_id = chain.clone_as_temp()")])])
+        c = chain([task("t1", [node("n1", "var.set('new_id', chain.clone_as_temp())")])])
         _, bridge, _, runner, _ = run(c)
-        clone = bridge.chains[runner._ns["new_id"]]
+        clone = bridge.chains[runner._ns["__vars__"][""]["new_id"]]
         self.assertEqual(clone.kind, KIND_TEMP)
         self.assertIsNone(clone.next_run)
         self.assertEqual(clone.schedule.mode, "manual")
 
     def test_clone_does_not_copy_running_state(self):
-        c = chain([task("t1", [node("n1", "new_id = chain.clone_as_temp()")])], enabled=False)
+        c = chain([task("t1", [node("n1", "var.set('new_id', chain.clone_as_temp())")])],
+                  enabled=False)
         _, bridge, _, runner, _ = run(c)
         # 原链被禁用，但复制出来的临时链必须是启用的（否则永远不会被调度）
         self.assertFalse(bridge.chains["chain-1"].enabled)
-        self.assertTrue(bridge.chains[runner._ns["new_id"]].enabled)
+        self.assertTrue(bridge.chains[runner._ns["__vars__"][""]["new_id"]].enabled)
 
     def test_update_does_not_affect_running_snapshot(self):
         c = chain([task("t1", [
@@ -229,10 +230,12 @@ class BuiltinTest(unittest.TestCase):
 
     def test_save_image_bytes(self):
         with tempfile.TemporaryDirectory() as td:
-            c = chain([task("t1", [node("n1", "p = save_image(b'123', name='截图')")])])
+            c = chain([task("t1", [
+                node("n1", "var.set('p', save_image(b'123', name='截图'))"),
+            ])])
             result, _, _, runner, _ = run(c, artifacts_dir=Path(td))
             self.assertEqual(result.status, CHAIN_OK)
-            path = Path(runner._ns["p"])
+            path = Path(runner._ns["__vars__"][""]["p"])
             self.assertTrue(path.is_file())
             self.assertEqual(path.read_bytes(), b"123")
             self.assertIn("chain-1", str(path))

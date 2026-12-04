@@ -49,7 +49,7 @@ from ..errors import NodeAbort, NodeFail, StopRequested
 from ..logbus import LogBus
 from ..models import Chain, Node, Task
 from .chain_api import ChainApi, ChainBridge
-from .namespace import VarHelper, promote
+from .namespace import VarHelper
 
 # --------------------------------------------------------------------------- 日志
 
@@ -307,6 +307,9 @@ class RunContext:
         )
         self.chain = ChainApi(bridge, chain, state)
         self.proc = ProcApi(stop_event)
+        #: 同任务里其他节点的函数：``{"节点名": 函数, ...}``。节点代码可以直接 ``节点二()``。
+        #: 每次进入一个任务时由执行器重新绑定。
+        self.nodes: Dict[str, Any] = {}
 
     # ------------------------------------------------------------------ 切换
 
@@ -395,8 +398,16 @@ class RunContext:
     # ------------------------------------------------------------------ 内部
 
     def _promote(self, local_ns: Dict[str, Any]) -> None:
-        """节点函数的 ``finally`` 调它，把 locals 提升进共享命名空间。"""
-        promote(self.ns, local_ns, warn=lambda m: self.log.warn(m))
+        """已废弃：早期版本在这里把节点 locals 自动提升进共享命名空间。
+
+        那是错的 —— 它把 Python 的作用域规则偷偷改掉了。节点之间要共享变量，
+        应该放到链 preamble / 任务 preamble，或者用 ``global`` / ``nonlocal`` 穿透。
+        保留这个方法只是为了让旧代码调用时能给出明确报错，而不是静默失效。
+        """
+        raise RuntimeError(
+            "ctx._promote() 已移除：节点之间共享变量请放到链 preamble / 任务 preamble，"
+            "或用 global / nonlocal 穿透（见 doc/15）"
+        )
 
 
 # --------------------------------------------------------------------------- 注入

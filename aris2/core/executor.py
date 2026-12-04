@@ -25,14 +25,19 @@
 
 **控制台运行**（``start_node``）：
   - 起始节点必须 ``expose=True``，否则 ``CommandError``；
-  - 允许集合 = ``graph.console_scope(任务, 起始节点)``；
-  - 跳到集合之外 → ``JumpRejected`` 语义：记 error + 结束当前任务；
-  - **只跑这一个任务**。
+  - **只跑这一个任务**；
+  - **只限制失败后的回退**（``on_error`` 指向上级 → 拒绝并记日志）；
+    正常流程（``next``）走到一个在图上是上级的节点**不算回退，不禁止**。
 
 **停止**：``stop_event``。节点之间检查；节点跑在 daemon 线程里，
 真卡死不响应停止的会被标记「已放弃」，线程留着（不强杀 Python 线程，那不安全）。
 
 **临时链**：``kind == "temp"`` 运行**成功** → 送回收站；**失败** → 留存。
+
+## 层级就是 Python 的层级
+
+链 = 脚本（``Chain.preamble``）→ 任务 = 一级函数（``Task.preamble``）→ 节点 = 二级函数。
+作用域规则完全是 Python 自己的，**没有任何自动提升之类的魔法**（见 ``namespace.py``）。
 """
 
 from __future__ import annotations
@@ -58,7 +63,7 @@ from ..logbus import LogBus
 from ..models import FAIL_TASK, Chain, Node, Task
 from .builtins import RunContext, build_injections
 from .chain_api import ChainBridge
-from .namespace import NODE_FN_NAME, compile_node
+from .namespace import TASK_FN_NAME, compile_chain_preamble, compile_task
 
 # --------------------------------------------------------------------------- 状态常量
 
@@ -83,9 +88,6 @@ CHAIN_STOPPED = "stopped"
 
 #: 跳转被拒的哨兵（``None`` 表示「目标不存在，按顺序回落」）
 _REJECTED = object()
-
-#: 编译包装后源码里，节点原始行号要减掉的偏移（def 一行 + try 一行）
-_WRAP_OFFSET = 2
 
 
 # --------------------------------------------------------------------------- 结果
@@ -350,6 +352,15 @@ class ChainRunner:
         except Exception as exc:  # noqa: BLE001 —— 起始参数解析失败统一变成可读的命令错误
             raise CommandError("bad_start", str(exc)) from exc
 
+        # ---- 链级 preamble（脚本位置）：模块级语义，赋值直接落进链命名空间 ----
+        preamble_error = self._run_chain_preamble()
+        if preamble_error:
+            result.status = CHAIN_FAILED
+            result.error = preamble_error
+            result.finished = time.time()
+            self._post_run(result)
+            return result
+
         for task, start_node_id, allowed in plan:
             if self._stop.is_set():
                 result.status = CHAIN_STOPPED
@@ -381,6 +392,25 @@ class ChainRunner:
 
         self._post_run(result)
         return result
+
+    def _run_chain_preamble(self) -> Optional[str]:
+        """执行链级 preamble（脚本位置）。返回中文错误消息，正常返回 ``None``。
+
+        这是**模块级**代码：``import`` 的库、声明的变量直接落进链命名空间，
+        所有任务、所有节点都能用；节点里用 ``global`` 就能改它。
+        """
+        code = self._chain.preamble
+        if not (code or "").strip():
+            return None
+        try:
+            code_obj = compile_chain_preamble(code, "<链 %s>" % self._chain.label)
+            if code_obj is not None:
+                exec(code_obj, self._ns)
+        except BaseException as exc:  # noqa: BLE001 —— SystemExit 也不能弄死后端
+            msg = "链级 preamble 出错：%s: %s" % (type(exc).__name__, exc)
+            self._log("error", msg)
+            return msg
+        return None
 
     def _post_run(self, result: ChainResult) -> None:
         """运行结束后的清理 + 收尾日志。"""
@@ -452,6 +482,30 @@ class ChainRunner:
         visits: Dict[str, int] = {}
         had_normal_fail = False
 
+        # ---- 编译任务函数：节点是它里面的嵌套函数 ----
+        # 每次尝试都重新 exec —— 任务作用域（任务 preamble 的局部变量）是新的。
+        try:
+            code_obj, _names, _syntax_errors = compile_task(task, "<任务 %s>" % task.label)
+        except Exception as exc:  # noqa: BLE001 —— 任务级代码坏了要报清楚
+            msg = "任务 %s 编译失败：%s: %s" % (task.label, type(exc).__name__, exc)
+            self._log("error", msg, task.id)
+            return (TASK_FAILED, msg, outcomes)
+
+        by_id: Dict[str, Any] = {}
+        by_name: Dict[str, Any] = {}
+        try:
+            exec(code_obj, self._ns)
+            task_fn = self._ns.pop(TASK_FN_NAME, None)
+            if task_fn is None:
+                return (TASK_FAILED, "任务函数没有生成（内部错误）", outcomes)
+            task_fn(by_id, by_name)
+        except BaseException as exc:  # noqa: BLE001 —— preamble 里的 SystemExit 也不能弄死后端
+            msg = "任务 %s 的 preamble 出错：%s: %s" % (
+                task.label, type(exc).__name__, exc)
+            self._log("error", msg, task.id)
+            return (TASK_FAILED, msg, outcomes)
+        self._ctx.nodes = by_name
+
         cur: Optional[str] = start_node_id
         if cur is None:
             first = graph.first_enabled(task)
@@ -481,9 +535,10 @@ class ChainRunner:
                 return (TASK_FAILED, msg, outcomes)
 
             attempted.add(node.id)
-            outcome = self._run_node(task, node, attempt)
+            outcome = self._run_node(task, node, attempt, by_id)
             outcomes.append(outcome)
 
+            is_error_jump = False
             if outcome.status == STATUS_OK:
                 nxt = node.next
             elif outcome.status == STATUS_ABORT:
@@ -493,9 +548,10 @@ class ChainRunner:
             else:
                 had_normal_fail = True
                 nxt = node.on_error
+                is_error_jump = True
 
             if nxt:
-                target = self._check_jump(task, node, nxt, allowed)
+                target = self._check_jump(task, node, nxt, allowed, is_error_jump)
                 if target is _REJECTED:
                     return (TASK_FAILED, "跳转被拒绝", outcomes)
                 if target is None:
@@ -511,17 +567,22 @@ class ChainRunner:
         return (TASK_OK, "", outcomes)
 
     def _check_jump(self, task: Task, from_node: Node, target: str,
-                    allowed: Optional[set]) -> Any:
-        """检查一次显式跳转。返回目标 id / ``None``（回落）/ ``_REJECTED``。"""
+                    allowed: Optional[set], is_error: bool = False) -> Any:
+        """检查一次显式跳转。返回目标 id / ``None``（回落）/ ``_REJECTED``。
+
+        **只有失败后的回退（``on_error``）才受控制台范围限制。**
+        正常流程（``next``）走到一个在图上是上级的节点**不算回退**，不禁止
+        —— 用户的例子：节点 2 下面有个入口能回到节点 0，从那里走是允许的。
+        """
         index = graph.node_index(task)
         if target not in index:
             self._log("error", "跳转目标不存在：%s → %s（已按顺序回落继续）"
                       % (from_node.label, target), task.id, from_node.id)
             return None
-        if allowed is not None and target not in allowed:
+        if is_error and allowed is not None and target not in allowed:
             msg = JumpRejected(
                 from_node.label, index[target].label,
-                "控制台运行不允许回退到 %s 的上级" % from_node.label,
+                "控制台运行不允许失败后回退到 %s 的上级" % from_node.label,
             )
             self._log("error", str(msg), task.id, from_node.id)
             return _REJECTED
@@ -529,8 +590,9 @@ class ChainRunner:
 
     # ------------------------------------------------------------------ 节点
 
-    def _run_node(self, task: Task, node: Node, attempt: int) -> NodeOutcome:
-        """编译并在一个 daemon 线程里跑一个节点。"""
+    def _run_node(self, task: Task, node: Node, attempt: int,
+                  by_id: Dict[str, Any]) -> NodeOutcome:
+        """在一个 daemon 线程里跑一个节点函数。"""
         ctx = self._ctx
         ctx.rebind(task, node, attempt)
         self._emit_status(task, node, "running", "节点开始")
@@ -539,15 +601,9 @@ class ChainRunner:
 
         t0 = time.perf_counter()
 
-        try:
-            code_obj = compile_node(node.code, "<节点 %s>" % node.label)
-        except SyntaxError as exc:
-            lineno = (exc.lineno - _WRAP_OFFSET) if exc.lineno else 0
-            msg = "语法错误：%s%s" % (exc.msg, ("（第 %d 行）" % lineno) if lineno > 0 else "")
-            self._log("error", "节点 %s %s" % (node.label, msg), task.id, node.id)
-            return self._finish(task, node, STATUS_FAIL, msg, t0)
-        except ValueError as exc:
-            msg = "代码无法编译：%s" % exc
+        fn = by_id.get(node.id)
+        if fn is None:
+            msg = "节点函数没有生成（内部错误）"
             self._log("error", "节点 %s %s" % (node.label, msg), task.id, node.id)
             return self._finish(task, node, STATUS_FAIL, msg, t0)
 
@@ -555,16 +611,11 @@ class ChainRunner:
 
         def _target() -> None:
             try:
-                exec(code_obj, self._ns)
-                fn = self._ns.get(NODE_FN_NAME)
-                if fn is None:
-                    raise RuntimeError("节点函数没有生成（内部错误）")
-                fn(ctx, ctx)
+                fn()
             except BaseException as exc:  # noqa: BLE001 —— SystemExit 之类也不能弄死后端
                 box["exc"] = exc
             finally:
                 box["done"] = True
-                self._ns.pop(NODE_FN_NAME, None)
 
         thread = threading.Thread(
             target=_target, name="aris-node", daemon=True

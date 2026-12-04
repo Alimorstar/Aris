@@ -7,7 +7,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| ``namespace.py`` | 共享命名空间：节点怎么编译成函数、locals 怎么提升、变量规范 |
+| ``namespace.py`` | 编译：链脚本 → 任务函数 → 节点嵌套函数（纯 Python 作用域）+ 变量规范 |
 | ``chain_api.py`` | 节点可用的链自修改 API（改链 / 复制临时链 / 排下次运行 / 删链） |
 | ``builtins.py`` | 节点可用的其余内置能力（log / proc / save_image / 失败与停止）+ ``RunContext`` |
 | ``executor.py`` | 链 → 任务 → 节点的执行循环 |
@@ -15,6 +15,28 @@
 | ``runtime.py`` | 后端能力出口（命令分发 + 事件推送 + 历史） |
 """
 
-from .namespace import DONE_PREFIX, NODE_FN_NAME, VarHelper, compile_node, promote
+from .namespace import (
+    DONE_PREFIX,
+    REG_BY_ID,
+    REG_BY_NAME,
+    RESERVED_NAMES,
+    TASK_FN_NAME,
+    VarHelper,
+    check_node_syntax,
+    compile_chain_preamble,
+    compile_task,
+    node_function_name,
+)
 
-__all__ = ["DONE_PREFIX", "NODE_FN_NAME", "VarHelper", "compile_node", "promote"]
+__all__ = [
+    "DONE_PREFIX",
+    "REG_BY_ID",
+    "REG_BY_NAME",
+    "RESERVED_NAMES",
+    "TASK_FN_NAME",
+    "VarHelper",
+    "check_node_syntax",
+    "compile_chain_preamble",
+    "compile_task",
+    "node_function_name",
+]

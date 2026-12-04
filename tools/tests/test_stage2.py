@@ -24,7 +24,18 @@ from aris2.core.executor import (
     TASK_OK,
     TASK_SKIPPED,
 )
-from aris2.core.namespace import DONE_PREFIX, NODE_FN_NAME, VarHelper, compile_node, promote
+from aris2.core.namespace import (
+    DONE_PREFIX,
+    REG_BY_ID,
+    REG_BY_NAME,
+    RESERVED_NAMES,
+    TASK_FN_NAME,
+    VarHelper,
+    check_node_syntax,
+    compile_chain_preamble,
+    compile_task,
+    node_function_name,
+)
 from aris2.errors import CommandError
 from helpers import chain, msgs, node, node_statuses, run, set_stop_later, task
 
@@ -32,48 +43,97 @@ from helpers import chain, msgs, node, node_statuses, run, set_stop_later, task
 # --------------------------------------------------------------------------- 命名空间
 
 class NamespaceTest(unittest.TestCase):
+    """编译：链脚本 → 任务函数 → 节点嵌套函数。纯 Python 作用域。"""
 
-    def test_compile_wraps_into_function(self):
-        code_obj = compile_node("x = 1", "<t>")
+    def _task(self, *nodes, preamble=""):
+        from aris2.models import Task
+
+        return Task(id="t", name="t", preamble=preamble, nodes=list(nodes))
+
+    def test_compile_task_defines_nested_node_functions(self):
+        t = self._task(node("n1", "x = 1", name="甲"), node("n2", "y = 2", name="乙"))
+        code_obj, names, errors = compile_task(t, "<t>")
+        self.assertEqual(errors, {})
+        self.assertEqual(names, {"n1": "甲", "n2": "乙"})
+
         ns = {}
         exec(code_obj, ns)
-        self.assertIn(NODE_FN_NAME, ns)
-        self.assertTrue(callable(ns[NODE_FN_NAME]))
+        by_id, by_name = {}, {}
+        ns[TASK_FN_NAME](by_id, by_name)
+        self.assertEqual(sorted(by_id), ["n1", "n2"])
+        self.assertEqual(sorted(by_name), ["乙", "甲"])
+        self.assertTrue(callable(by_id["n1"]))
 
-    def test_compile_empty_code_is_pass(self):
-        class _Stub:
-            def __init__(self):
-                self.promoted = None
+    def test_node_function_uses_node_name(self):
+        t = self._task(node("n1", "pass", name="节点一"))
+        _code, names, _err = compile_task(t, "<t>")
+        self.assertEqual(names["n1"], "节点一")
 
-            def _promote(self, local_ns):
-                self.promoted = local_ns
+    def test_node_function_falls_back_for_invalid_name(self):
+        t = self._task(node("n1", "pass", name="带 空格"))
+        _code, names, _err = compile_task(t, "<t>")
+        self.assertEqual(names["n1"], "node_0")
+
+    def test_node_function_avoids_reserved_names(self):
+        for reserved in ("log", "ctx", "var", "fail"):
+            t = self._task(node("n1", "pass", name=reserved))
+            _code, names, _err = compile_task(t, "<t>")
+            self.assertEqual(names["n1"], "node_0", reserved)
+            self.assertIn(reserved, RESERVED_NAMES)
+
+    def test_node_function_dedupes(self):
+        t = self._task(node("n1", "pass", name="同名"), node("n2", "pass", name="同名"))
+        _code, names, _err = compile_task(t, "<t>")
+        self.assertEqual(names["n1"], "同名")
+        self.assertEqual(names["n2"], "node_1")
+
+    def test_node_function_name_helper(self):
+        used = set()
+        self.assertEqual(node_function_name(node("n", name="好名字"), 0, used), "好名字")
+        self.assertEqual(node_function_name(node("n", name=""), 3, used), "node_3")
+
+    def test_syntax_error_node_becomes_raise(self):
+        """一个节点有语法错误不能让整个任务函数编译失败。"""
+        t = self._task(node("n1", "x = (((", name="坏的"), node("n2", "pass", name="好的"))
+        code_obj, _names, errors = compile_task(t, "<t>")
+        self.assertIn("n1", errors)
+        self.assertIn("语法错误", errors["n1"])
+        self.assertNotIn("n2", errors)
 
         ns = {}
-        exec(compile_node("", "<t>"), ns)
-        stub = _Stub()
-        ns[NODE_FN_NAME](stub, stub)  # 不该抛
-        self.assertEqual(stub.promoted, {"ctx": stub, "__aris_ctx__": stub})
+        exec(code_obj, ns)
+        by_id, by_name = {}, {}
+        ns[TASK_FN_NAME](by_id, by_name)
+        with self.assertRaises(RuntimeError) as ctx:
+            by_id["n1"]()
+        self.assertIn("语法错误", str(ctx.exception))
+        by_id["n2"]()  # 好的节点照常能跑
 
-    def test_compile_handles_tabs(self):
+    def test_check_node_syntax_ok(self):
+        self.assertIsNone(check_node_syntax("x = 1", "甲"))
+
+    def test_check_node_syntax_reports_original_line(self):
+        got = check_node_syntax("x = 1\ny = (((", "甲")
+        self.assertIn("第 2 行", got)
+
+    def test_check_node_syntax_handles_tabs(self):
+        self.assertIsNone(check_node_syntax("if True:\n\tx = 1\n", "甲"))
+
+    def test_compile_chain_preamble_empty_is_none(self):
+        self.assertIsNone(compile_chain_preamble("", "<链>"))
+        self.assertIsNone(compile_chain_preamble("   \n", "<链>"))
+
+    def test_compile_chain_preamble_is_module_level(self):
+        """链 preamble 是模块级代码：赋值直接落进链命名空间。"""
+        code_obj = compile_chain_preamble("abc = 1\nimport json", "<链>")
         ns = {}
-        exec(compile_node("if True:\n\tx = 1\n", "<t>"), ns)
+        exec(code_obj, ns)
+        self.assertEqual(ns["abc"], 1)
+        self.assertIn("json", ns)
 
-    def test_compile_syntax_error(self):
-        with self.assertRaises(SyntaxError):
-            compile_node("x = 1\ny = (((\n", "<t>")
-
-    def test_promote_skips_underscore_and_ctx(self):
-        ns = {}
-        promote(ns, {"a": 1, "_hidden": 2, "ctx": 3})
-        self.assertEqual(ns, {"a": 1})
-
-    def test_promote_warns_on_protected_name(self):
-        ns = {"log": object()}
-        warns = []
-        clobbered = promote(ns, {"log": 1}, warn=warns.append)
-        self.assertEqual(clobbered, ["log"])
-        self.assertEqual(ns["log"], 1)
-        self.assertTrue(any("注入名" in w for w in warns))
+    def test_registration_param_names(self):
+        self.assertEqual(REG_BY_ID, "__by_id__")
+        self.assertEqual(REG_BY_NAME, "__by_name__")
 
 
 class VarHelperTest(unittest.TestCase):
@@ -339,46 +399,118 @@ class CycleAndRetryTest(unittest.TestCase):
 # --------------------------------------------------------------------------- 节点不隔离
 
 class IsolationTest(unittest.TestCase):
+    """作用域就是 Python 的作用域：链脚本 → 任务函数 → 节点嵌套函数。"""
 
-    def test_import_visible_in_later_node(self):
-        c = chain([task("t1", [
-            node("n1", "import math\nvalue = math.pi"),
-            node("n2", "log.info(str(round(value, 2)))"),
-        ])])
+    def test_chain_preamble_import_visible_everywhere(self):
+        """脚本位置的 import：所有任务、所有节点都能用。"""
+        c = chain([
+            task("t1", [node("n1", "log.info(json.dumps({'a': 1}))")]),
+            task("t2", [node("n2", "log.info(json.dumps({'b': 2}))")]),
+        ], preamble="import json")
         result, _, bus, _, _ = run(c)
         self.assertEqual(result.status, CHAIN_OK)
-        self.assertIn("3.14", msgs(bus))
+        self.assertIn('{"a": 1}', msgs(bus))
+        self.assertIn('{"b": 2}', msgs(bus))
 
-    def test_global_penetrates_immediately(self):
+    def test_chain_preamble_var_visible_and_global_writes_it(self):
+        """脚本位置的变量：节点能读，用 global 能改，改了后面的节点看得到。"""
         c = chain([task("t1", [
-            node("n1", "global shared\nshared = '来自节点一'"),
+            node("n1", "global abc\nlog.info(str(abc))\nabc = 1"),
+            node("n2", "log.info(str(abc))"),
+        ])], preamble="abc = 0")
+        result, _, bus, _, _ = run(c)
+        self.assertEqual(result.status, CHAIN_OK)
+        self.assertEqual([m for m in msgs(bus) if m in ("0", "1")], ["0", "1"])
+
+    def test_global_after_use_is_syntax_error(self):
+        """Python 要求 global 声明在使用之前 —— 预检要能拦住。"""
+        c = chain([task("t1", [
+            node("n1", "log.info(str(abc))\nglobal abc\nabc = 1"),
+        ])], preamble="abc = 0")
+        result, _, _, _, _ = run(c)
+        self.assertIn("语法错误", result.tasks[0].nodes[0].error)
+
+    def test_task_preamble_visible_in_nodes(self):
+        """任务 preamble 的变量：任务里所有节点都能用（闭包）。"""
+        c = chain([task("t1", [
+            node("n1", "log.info(str(shared))"),
+            node("n2", "log.info(str(shared))"),
+        ], preamble="shared = '任务级'")])
+        result, _, bus, _, _ = run(c)
+        self.assertEqual(result.status, CHAIN_OK)
+        self.assertEqual(msgs(bus).count("任务级"), 2)
+
+    def test_nonlocal_writes_task_preamble_var(self):
+        c = chain([task("t1", [
+            node("n1", "nonlocal shared\nshared = '改过了'"),
             node("n2", "log.info(shared)"),
-        ])])
+        ], preamble="shared = '原始'")])
         result, _, bus, _, _ = run(c)
         self.assertEqual(result.status, CHAIN_OK)
-        self.assertIn("来自节点一", msgs(bus))
+        self.assertIn("改过了", msgs(bus))
 
-    def test_underscore_names_not_promoted(self):
+    def test_nonlocal_without_binding_fails_task_compile(self):
+        """nonlocal 的名字任务 preamble 里没有 → 任务编译失败，报清楚原因。"""
         c = chain([task("t1", [
-            node("n1", "_hidden = 1"),
-            node("n2", "log.info(str(_hidden))"),
+            node("n1", "nonlocal 不存在的变量\n不存在的变量 = 1"),
+            node("n2", "log.info('不该跑到我')"),
+        ])])
+        result, _, bus, _, _ = run(c)
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+        self.assertIn("编译失败", result.tasks[0].error)
+        self.assertIn("nonlocal", result.tasks[0].error)
+        self.assertNotIn("不该跑到我", msgs(bus))
+
+    def test_node_local_not_visible_in_other_node(self):
+        """节点里的局部变量别的节点看不到 —— 这就是 Python。"""
+        c = chain([task("t1", [
+            node("n1", "local_only = 1"),
+            node("n2", "log.info(str(local_only))"),
         ])])
         result, _, _, _, _ = run(c)
         self.assertEqual(result.tasks[0].nodes[1].status, STATUS_FAIL)
         self.assertIn("NameError", result.tasks[0].nodes[1].error)
 
-    def test_locals_promoted_even_on_failure(self):
+    def test_node_import_is_local(self):
+        """节点里 import 是节点自己的局部，别的节点看不到。"""
         c = chain([task("t1", [
-            node("n1", "import json\nraise RuntimeError('炸')"),
-            node("n2", "log.info(json.__name__)"),
+            node("n1", "import math"),
+            node("n2", "log.info(str(math.pi))"),
+        ])])
+        result, _, _, _, _ = run(c)
+        self.assertEqual(result.tasks[0].nodes[1].status, STATUS_FAIL)
+        self.assertIn("NameError", result.tasks[0].nodes[1].error)
+
+    def test_node_can_call_other_node_by_name(self):
+        """节点代码里直接调另一个节点 —— 执行器之后仍会按顺序再跑它一次。"""
+        c = chain([task("t1", [
+            node("n1", "log.info('一')\n节点二()", name="节点一"),
+            node("n2", "log.info('被调用')", name="节点二"),
         ])])
         result, _, bus, _, _ = run(c)
-        self.assertIn("json", msgs(bus))
+        self.assertEqual(result.status, CHAIN_OK)
+        self.assertEqual([m for m in msgs(bus) if m in ("一", "被调用")], ["一", "被调用", "被调用"])
 
-    def test_overwriting_injected_name_warns(self):
-        c = chain([task("t1", [node("n1", "log = 1")])])
-        _, _, bus, _, _ = run(c)
-        self.assertTrue(any("注入名" in m for m in msgs(bus, "warn")))
+    def test_ctx_nodes_exposes_node_functions(self):
+        c = chain([task("t1", [
+            node("n1", "log.info(str(sorted(ctx.nodes)))", name="甲"),
+            node("n2", "pass", name="乙"),
+        ])])
+        result, _, bus, _, _ = run(c)
+        self.assertEqual(result.status, CHAIN_OK)
+        self.assertTrue(any("乙" in m and "甲" in m for m in msgs(bus)))
+
+    def test_node_function_not_left_in_namespace(self):
+        c = chain([task("t1", [node("n1", "pass")])])
+        _, _, _, runner, _ = run(c)
+        self.assertNotIn(TASK_FN_NAME, runner._ns)
+
+    def test_promote_is_gone(self):
+        """早先那个「自动提升 locals」的机制已经删掉，调用要给出明确报错。"""
+        c = chain([task("t1", [node("n1", "ctx._promote({})")])])
+        result, _, _, _, _ = run(c)
+        self.assertEqual(result.tasks[0].nodes[0].status, STATUS_FAIL)
+        self.assertIn("已移除", result.tasks[0].nodes[0].error)
 
     def test_node_can_return(self):
         c = chain([task("t1", [
@@ -387,11 +519,6 @@ class IsolationTest(unittest.TestCase):
         _, _, bus, _, _ = run(c)
         self.assertIn("一", msgs(bus))
         self.assertNotIn("不该", msgs(bus))
-
-    def test_node_function_not_left_in_namespace(self):
-        c = chain([task("t1", [node("n1", "pass")])])
-        _, _, _, runner, _ = run(c)
-        self.assertNotIn(NODE_FN_NAME, runner._ns)
 
     def test_sys_exit_zero_is_ok(self):
         c = chain([task("t1", [node("n1", "import sys\nsys.exit(0)")])])
@@ -464,18 +591,20 @@ class VarInNodeTest(unittest.TestCase):
 class ConsoleTest(unittest.TestCase):
 
     def _console_chain(self):
+        """节点1 下面有节点2、节点3；节点1 上面有节点0。"""
         return chain([
             task("t1", [
-                node("a", "log.info('a')", next="b"),
-                node("b", "log.info('b')", next="c", expose=True),
-                node("c", "log.info('c')", next="a"),
+                node("n0", "log.info('0')", next="n1", name="节点0"),
+                node("n1", "log.info('1')", next="n2", expose=True, name="节点1"),
+                node("n2", "log.info('2')", next="n3", name="节点2"),
+                node("n3", "log.info('3')", name="节点3"),
             ]),
             task("t2", [node("d", "log.info('d')")]),
         ])
 
     def test_requires_expose(self):
         with self.assertRaises(CommandError) as ctx:
-            run(self._console_chain(), start_node="a")
+            run(self._console_chain(), start_node="n0")
         self.assertEqual(ctx.exception.code, "node_not_exposed")
 
     def test_unknown_node(self):
@@ -484,18 +613,46 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "node_not_found")
 
     def test_runs_only_that_task(self):
-        result, _, bus, _, _ = run(self._console_chain(), start_node="b")
+        result, _, bus, _, _ = run(self._console_chain(), start_node="n1")
         self.assertEqual(len(result.tasks), 1)
         self.assertEqual(result.tasks[0].task_id, "t1")
         self.assertNotIn("d", msgs(bus))
 
-    def test_rejects_jump_to_upstream(self):
-        result, _, bus, _, _ = run(self._console_chain(), start_node="b")
+    def test_error_jump_to_upstream_rejected(self):
+        """失败后（on_error）回退到上级 → 拒绝。"""
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", next="n1", name="节点0"),
+            node("n1", "log.info('1')", next="n2", expose=True, name="节点1"),
+            node("n2", "fail('炸了')", on_error="n0", name="节点2"),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
         self.assertEqual(result.tasks[0].status, TASK_FAILED)
-        self.assertIn("b", msgs(bus))
-        self.assertIn("c", msgs(bus))
-        self.assertNotIn("a", msgs(bus))
         self.assertTrue(any("拒绝跳转" in m for m in msgs(bus, "error")))
+        self.assertNotIn("0", msgs(bus))
+
+    def test_next_jump_to_upstream_allowed(self):
+        """正常流程（next）走到上级不算回退 → 不禁止。
+
+        链里有环（节点0 → 节点1），靠 max_visits=1 收敛；关键是**没有**「拒绝跳转」。
+        """
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", next="n1", name="节点0", max_visits=1),
+            node("n1", "log.info('1')", next="n2", expose=True, name="节点1", max_visits=1),
+            node("n2", "log.info('2')", next="n0", name="节点2", max_visits=1),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
+        self.assertEqual([m for m in msgs(bus) if m in ("0", "1", "2")], ["1", "2", "0"])
+        self.assertFalse(any("拒绝跳转" in m for m in msgs(bus, "error")))
+
+    def test_error_jump_to_non_upstream_allowed(self):
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", next="n1", name="节点0"),
+            node("n1", "log.info('1')", next="n2", expose=True, name="节点1"),
+            node("n2", "fail('炸了')", on_error="n3", name="节点2"),
+            node("n3", "log.info('补救')", name="节点3"),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
+        self.assertIn("补救", msgs(bus))
 
     def test_allows_rollback_within_subtree(self):
         """b ↔ c 互跳是「下面的节点相对回退」，允许；靠 max_visits 收敛。"""
@@ -528,7 +685,7 @@ class ConsoleTest(unittest.TestCase):
 
     def test_node_task_mismatch(self):
         with self.assertRaises(CommandError) as ctx:
-            run(self._console_chain(), start_node="b", start_task="t2")
+            run(self._console_chain(), start_node="n1", start_task="t2")
         self.assertEqual(ctx.exception.code, "node_task_mismatch")
 
 
