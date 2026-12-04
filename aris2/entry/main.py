@@ -23,11 +23,27 @@ from .intent import (
 EXIT_USAGE = 2
 
 
+def _configure_streams() -> None:
+    """非交互（管道 / 重定向）时把 stdout / stderr 改成 UTF-8。
+
+    交互式终端保持控制台自己的编码（不然在 GBK 终端上反而会乱）；
+    但输出被管道接走时（脚本、Agent、``> file``）必须是 UTF-8，
+    否则中文会按本地代码页重新编码成乱码。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None and not stream.isatty():
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 —— 改不了不影响运行
+            pass
+
+
 def main(argv: Optional[List[str]] = None,
          out: Optional[TextIO] = None,
          err: Optional[TextIO] = None) -> int:
     """程序总入口。返回退出码。"""
     argv = list(sys.argv[1:] if argv is None else argv)
+    _configure_streams()
     out = out or sys.stdout
     err = err or sys.stderr
 

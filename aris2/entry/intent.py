@@ -82,6 +82,8 @@ HELP_TEXT = """Aris 2.0 —— 任务链调度器
 用法：
   Aris.exe                      起后端常驻进程（托盘）
   Aris.exe --daemon             同上
+  Aris.exe --no-tray            起后端但不建托盘图标（纯无界面）
+  Aris.exe --keep-console       起后端但保留控制台窗口（调试用）
   Aris.exe --mcp                MCP Server（stdio，给 AI 客户端用）
   Aris.exe <子命令> [参数]      CLI 客户端
 
@@ -154,6 +156,12 @@ def parse_argv(argv: List[str]) -> Intent:
         flags["no_tray"] = True
         if len(rest) > 1:
             raise UsageError("--no-tray 不接受其他参数：%s" % " ".join(rest[1:]))
+        return Intent(kind=KIND_DAEMON, flags=flags)
+
+    if head == "--keep-console":
+        flags["keep_console"] = True
+        if len(rest) > 1:
+            raise UsageError("--keep-console 不接受其他参数：%s" % " ".join(rest[1:]))
         return Intent(kind=KIND_DAEMON, flags=flags)
 
     if head in ("--version", "-V"):

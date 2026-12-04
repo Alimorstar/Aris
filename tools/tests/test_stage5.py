@@ -10,6 +10,8 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -642,6 +644,54 @@ class TrayTest(unittest.TestCase):
 
         tray = Tray(_FakeRuntime())
         tray._on_command(9999)  # 不该抛
+
+
+class LauncherTest(unittest.TestCase):
+    """真的起一个子进程跑 ``main.py`` —— 打包就是把这个文件打成 exe。"""
+
+    def setUp(self):
+        self.root = Path(__file__).resolve().parents[2]
+        self.launcher = self.root / "main.py"
+
+    def _run(self, *args, timeout=20):
+        return subprocess.run(
+            [sys.executable, str(self.launcher)] + list(args),
+            cwd=str(self.root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+        )
+
+    def test_launcher_exists(self):
+        self.assertTrue(self.launcher.is_file())
+
+    def test_version_exit_0(self):
+        done = self._run("version")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Aris", done.stdout)
+
+    def test_help_exit_0(self):
+        done = self._run("--help")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("子命令", done.stdout)
+
+    def test_unknown_command_exit_2(self):
+        done = self._run("飞起来")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("用法错", done.stderr)
+
+    def test_no_backend_exit_1_with_hint(self):
+        done = self._run("--port", "47993", "status")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("连不上", done.stderr)
+        self.assertIn("先启动后端", done.stderr)
+
+    def test_piped_chinese_output_is_utf8(self):
+        """输出被管道接走时必须是 UTF-8，不能按本地代码页重新编码成乱码。"""
+        done = self._run("version")
+        self.assertIn("协议", done.stdout)
+        self.assertNotIn("鍗", done.stdout)
 
 
 if __name__ == "__main__":

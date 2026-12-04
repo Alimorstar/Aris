@@ -69,12 +69,37 @@ def _mutex_name() -> str:
     return "Global\\%s.%s" % (MUTEX_BASE, digest)
 
 
+def _hide_console() -> None:
+    """把后端自己的控制台窗口藏起来。
+
+    **只对打包后的 exe 生效** —— 开发时从终端跑，窗口要留着看输出。
+
+    为什么需要：同一个 exe 既要当后台常驻（99% 时间在托盘，不该弹黑窗口），
+    又要当 CLI（需要控制台输出）。PyInstaller 的 ``console=`` 只能二选一，
+    所以统一 ``console=True``，由 daemon 启动时自己把窗口藏掉。
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        hwnd = kernel32.GetConsoleWindow()
+        if hwnd:
+            user32.ShowWindow(hwnd, 0)  # SW_HIDE
+    except Exception:  # noqa: BLE001 —— 藏不掉不影响运行
+        pass
+
+
 def main(flags: Optional[Dict[str, Any]] = None,
          out: Optional[TextIO] = None, err: Optional[TextIO] = None) -> int:
     """起后端。返回退出码。"""
     flags = flags or {}
     out = out or sys.stdout
     err = err or sys.stderr
+
+    if not flags.get("keep_console"):
+        _hide_console()
 
     lock = SingleInstance()
     try:
