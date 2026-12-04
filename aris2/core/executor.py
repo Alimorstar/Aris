@@ -145,6 +145,8 @@ class ChainResult:
     finished: float = 0.0
     #: 节点调 ``chain.set_next_run()`` 指定的下次运行时间（调度器优先用它）
     requested_next_run: Optional[str] = None
+    #: 节点**有没有**调过 ``chain.set_next_run()`` —— 用来区分「没调」和「显式设为不排」
+    next_run_touched: bool = False
     #: 节点调了 ``chain.delete_self()``
     self_delete: bool = False
 
@@ -159,9 +161,68 @@ class ChainResult:
             "started": self.started,
             "finished": self.finished,
             "requested_next_run": self.requested_next_run,
+            "next_run_touched": self.next_run_touched,
             "self_delete": self.self_delete,
             "tasks": [t.to_dict() for t in self.tasks],
         }
+
+
+# --------------------------------------------------------------------------- 计划
+
+def plan_tasks(
+    chain: Chain,
+    start_task: Optional[str] = None,
+    start_node: Optional[str] = None,
+) -> List[Tuple[Task, Optional[str], Optional[set]]]:
+    """算出这次运行要跑哪些任务：``[(任务, 起始节点id, 允许集合)]``。
+
+    - 都不给 → 全部任务，顺序跑
+    - 只给 ``start_task`` → 从那个任务开始往后跑
+    - 给了 ``start_node`` → **只跑它所在的那个任务**，并算出控制台允许集合
+
+    校验失败抛 ``CommandError``。**受理阶段就能调它** —— 这样 CLI / MCP 能在
+    真正开跑之前把「节点没暴露」「节点不存在」这类错误同步返回给调用方。
+    """
+    tasks = list(chain.tasks)
+    if not tasks:
+        return []
+
+    if start_node is not None:
+        found_task: Optional[Task] = None
+        found_node: Optional[Node] = None
+        for t in tasks:
+            try:
+                found_node = t.find_node(start_node)
+            except (NodeNotFound, ValidationError):
+                continue
+            found_task = t
+            break
+        if found_task is None or found_node is None:
+            raise CommandError(
+                "node_not_found",
+                "任务链 %s 里找不到节点：%s" % (chain.label, start_node),
+            )
+        if not found_node.expose:
+            raise CommandError(
+                "node_not_exposed",
+                "节点 %s 没有暴露给控制台（expose=false），不能从它开始运行" % found_node.label,
+            )
+        if start_task is not None:
+            wanted = chain.find_task(start_task)
+            if wanted.id != found_task.id:
+                raise CommandError(
+                    "node_task_mismatch",
+                    "节点 %s 属于任务 %s，不是指定的 %s"
+                    % (found_node.label, found_task.label, wanted.label),
+                )
+        return [(found_task, found_node.id, graph.console_scope(found_task, found_node.id))]
+
+    if start_task is not None:
+        wanted = chain.find_task(start_task)
+        idx = tasks.index(wanted)
+        return [(t, None, None) for t in tasks[idx:]]
+
+    return [(t, None, None) for t in tasks]
 
 
 # --------------------------------------------------------------------------- 执行器
@@ -264,53 +325,8 @@ class ChainRunner:
     # ------------------------------------------------------------------ 选任务
 
     def _select_tasks(self) -> List[Tuple[Task, Optional[str], Optional[set]]]:
-        """返回 ``[(任务, 起始节点id, 允许集合)]``。
-
-        - 都不给 → 全部任务，顺序跑
-        - 只给 ``start_task`` → 从那个任务开始往后跑
-        - 给了 ``start_node`` → **只跑它所在的那个任务**，并算出控制台允许集合
-        """
-        tasks = list(self._chain.tasks)
-        if not tasks:
-            return []
-
-        if self._start_node_key is not None:
-            task: Optional[Task] = None
-            node: Optional[Node] = None
-            for t in tasks:
-                try:
-                    node = t.find_node(self._start_node_key)
-                except (NodeNotFound, ValidationError):
-                    continue
-                task = t
-                break
-            if task is None or node is None:
-                raise CommandError(
-                    "node_not_found",
-                    "任务链 %s 里找不到节点：%s" % (self._chain.label, self._start_node_key),
-                )
-            if not node.expose:
-                raise CommandError(
-                    "node_not_exposed",
-                    "节点 %s 没有暴露给控制台（expose=false），不能从它开始运行" % node.label,
-                )
-            if self._start_task_key is not None:
-                wanted = self._chain.find_task(self._start_task_key)
-                if wanted.id != task.id:
-                    raise CommandError(
-                        "node_task_mismatch",
-                        "节点 %s 属于任务 %s，不是指定的 %s"
-                        % (node.label, task.label, wanted.label),
-                    )
-            allowed = graph.console_scope(task, node.id)
-            return [(task, node.id, allowed)]
-
-        if self._start_task_key is not None:
-            wanted = self._chain.find_task(self._start_task_key)
-            idx = tasks.index(wanted)
-            return [(t, None, None) for t in tasks[idx:]]
-
-        return [(t, None, None) for t in tasks]
+        """见模块级 :func:`plan_tasks`。"""
+        return plan_tasks(self._chain, self._start_task_key, self._start_node_key)
 
     # ------------------------------------------------------------------ 入口
 
@@ -360,6 +376,7 @@ class ChainRunner:
 
         result.finished = time.time()
         result.requested_next_run = self._state.get("requested_next_run")
+        result.next_run_touched = "requested_next_run" in self._state
         result.self_delete = bool(self._state.get("self_delete"))
 
         self._post_run(result)
