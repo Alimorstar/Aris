@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import getpass
 import itertools
 import os
 import socket
@@ -31,6 +30,7 @@ from ..version import (
     IPC_HOST,
     IPC_PORT_FIRST,
     IPC_PORT_LAST,
+    PROTO_VERSION,
 )
 from . import proto
 
@@ -54,7 +54,9 @@ class IpcClient:
     def __init__(self, channel: proto.Channel, info: Dict[str, Any]):
         self._chan = channel
         self._info = info
-        self._proto = int(info.get("proto", 0))
+        #: **协商后**的协议版本（doc/19 §3：双方取较小值）。后续按这个版本说话，
+        #: 不能拿后端原样回的那一版当自己的版本用。
+        self._proto = proto.negotiate_proto(PROTO_VERSION, int(info["proto"]))
         #: ``call()`` 等响应期间跳过的事件帧，排队等 ``iter_events()`` 来取。
         #: 不排队的话，订阅了事件的客户端在发命令的那一瞬间就会丢日志。
         self._pending: Deque[dict] = deque()
@@ -197,10 +199,3 @@ class IpcClient:
 
     def __exit__(self, *_exc: Any) -> None:
         self.close()
-
-
-def _current_user() -> str:
-    try:
-        return getpass.getuser()
-    except Exception:  # noqa: BLE001
-        return "?"

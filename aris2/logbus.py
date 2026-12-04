@@ -177,11 +177,22 @@ class LogBus:
         run_id: Optional[str] = None,
         level: Optional[str] = None,
     ) -> List[LogRecord]:
-        """取最近 n 条，可按链 / 任务 / 节点 / 运行 / 级别过滤。"""
+        """取最近 n 条，可按链 / 任务 / 节点 / 运行 / 级别过滤。
+
+        ``level`` 给了就必须是 ``debug`` / ``info`` / ``warn`` / ``error`` 之一 ——
+        未知级别**抛 ValueError**，不能静默退化成「不过滤」（那会把 debug 一起返回，
+        调用方以为过滤生效了）。
+        """
+        want_rank: Optional[int] = None
+        if level is not None:
+            want_rank = _RANK.get(level)
+            if want_rank is None:
+                raise ValueError(
+                    "未知的日志级别：%r（只能是 %s）" % (level, "/".join(LEVELS))
+                )
         limit = max(0, int(n))
         if limit == 0:
             return []
-        want_rank = _RANK.get(level) if level else None
         with self._lock:
             items = list(self._buf)
         out: List[LogRecord] = []

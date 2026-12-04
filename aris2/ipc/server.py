@@ -21,16 +21,111 @@ import getpass
 import os
 import socket
 import threading
-from typing import Any, Dict, List, Optional
+import time
+from collections import deque
+from typing import Any, Callable, Deque, List, Optional
 
-from .. import config as cfgmod
 from ..core.runtime import Runtime
 from ..errors import CommandError, HandshakeError, IpcError
-from ..version import IPC_HOST, IPC_PORT_FIRST, IPC_PORT_LAST
+from ..version import IPC_HOST, IPC_PORT_FIRST, IPC_PORT_LAST, PROTO_VERSION
 from . import proto
 
-#: 默认订阅哪些事件
-DEFAULT_EVENTS = ("log", "status", "run")
+#: 默认订阅哪些事件（``notice`` 是 daemon 推给订阅者的提示，见 doc/19 §6 补充）
+DEFAULT_EVENTS = ("log", "status", "run", "notice")
+
+#: 握手超时（秒）。握手帧没超时的话，本机任意进程都能挂住一条连接线程。
+HANDSHAKE_TIMEOUT = 10.0
+
+#: 每条连接待发事件的队列上限。满了就丢事件（计数 + 首次 warn），绝不阻塞发事件的线程。
+EVENT_QUEUE_SIZE = 512
+
+#: ``stop()`` 等所有写线程退出的总时间（秒）。
+WRITER_JOIN_TIMEOUT = 5.0
+
+
+class _Outbox:
+    """一条连接的**发送队列 + 专用写线程**。
+
+    为什么不能直接在发事件的线程里 ``sendall``：发事件的线程可能是节点线程 / 运行线程 /
+    调度线程 / 任何调 ``logbus`` 的线程。客户端一旦不读（终端 Ctrl+S、``logs --follow | more``、
+    进程挂起、TCP 窗口满），socket 缓冲写满后 ``sendall`` 会**无限阻塞**，
+    而 ``Channel.close()`` 又要抢同一把发送锁 → ``IpcServer.stop()`` 死锁 →
+    后端退不掉、单实例互斥量不释放。
+
+    所以：``put()`` 只入队（满了丢 + 计数），socket 写全部由本类的写线程做。
+    """
+
+    def __init__(
+        self,
+        chan: proto.Channel,
+        on_drop: Optional[Callable[["_Outbox"], None]] = None,
+        queue_size: int = EVENT_QUEUE_SIZE,
+    ):
+        self._chan = chan
+        self._on_drop = on_drop
+        self._max = max(1, int(queue_size))
+        self._queue: Deque[dict] = deque()
+        self._cv = threading.Condition()
+        self._closed = False
+        self._dropped = 0
+        self._thread = threading.Thread(
+            target=self._run, name="aris-ipc-writer", daemon=True
+        )
+        self._thread.start()
+
+    @property
+    def chan(self) -> proto.Channel:
+        return self._chan
+
+    @property
+    def dropped(self) -> int:
+        with self._cv:
+            return self._dropped
+
+    @property
+    def pending(self) -> int:
+        with self._cv:
+            return len(self._queue)
+
+    def put(self, obj: dict) -> None:
+        """入队一帧。**永不阻塞、永不抛**。队列满了丢事件并计数。"""
+        notify_drop = False
+        with self._cv:
+            if self._closed:
+                return
+            if len(self._queue) >= self._max:
+                self._dropped += 1
+                notify_drop = True
+            else:
+                self._queue.append(obj)
+                self._cv.notify()
+        if notify_drop and self._on_drop is not None:
+            self._on_drop(self)
+
+    def close(self, timeout: float = 2.0) -> None:
+        """关队列 + 关通道 + 等写线程退出（带超时，**必须能返回**）。"""
+        with self._cv:
+            self._closed = True
+            self._queue.clear()
+            self._cv.notify_all()
+        # Channel.close() 不抢发送锁，先 shutdown 再 close —— 卡在 sendall 的写线程立刻失败
+        self._chan.close()
+        th = self._thread
+        if th is not None and th.is_alive():
+            th.join(timeout=max(0.0, float(timeout)))
+
+    def _run(self) -> None:
+        while True:
+            with self._cv:
+                while not self._queue and not self._closed:
+                    self._cv.wait()
+                if self._closed:
+                    return
+                obj = self._queue.popleft()
+            try:
+                self._chan.send(obj)
+            except (IpcError, OSError):
+                return  # 连接断了 / 通道关了 —— 写线程收工，读循环会发现断开
 
 
 class IpcServer:
@@ -43,25 +138,37 @@ class IpcServer:
         port_first: int = IPC_PORT_FIRST,
         port_last: int = IPC_PORT_LAST,
         write_ports: bool = True,
+        handshake_timeout: float = HANDSHAKE_TIMEOUT,
+        event_queue_size: int = EVENT_QUEUE_SIZE,
     ):
         self._rt = runtime
         self._host = host
         self._first = int(port_first)
         self._last = int(port_last)
         self._write_ports = write_ports
+        self._handshake_timeout = float(handshake_timeout)
+        self._queue_size = int(event_queue_size)
 
         self._listener: Optional[socket.socket] = None
         self._accept_thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
-        self._clients: List[proto.Channel] = []
+        self._clients: List[_Outbox] = []
         self._clients_lock = threading.Lock()
         self._port = 0
+        self._dropped_total = 0
+        self._drop_warned = False
 
     # ------------------------------------------------------------------ 生命周期
 
     @property
     def port(self) -> int:
         return self._port
+
+    @property
+    def dropped_events(self) -> int:
+        """因为客户端读得太慢而丢掉的事件数（自测 / 诊断用）。"""
+        with self._clients_lock:
+            return self._dropped_total
 
     def start(self) -> int:
         """绑端口并起 accept 线程。返回实际端口。绑不上任何端口抛 ``IpcError``。"""
@@ -97,7 +204,7 @@ class IpcServer:
         )
 
     def stop(self) -> None:
-        """关监听、断开所有客户端。"""
+        """关监听、断开所有客户端。**必须能返回** —— 写线程 / 读线程都不许把这里卡死。"""
         self._stop.set()
         listener = self._listener
         self._listener = None
@@ -107,10 +214,11 @@ class IpcServer:
             except OSError:
                 pass
         with self._clients_lock:
-            clients = list(self._clients)
+            boxes = list(self._clients)
             self._clients.clear()
-        for chan in clients:
-            chan.close()
+        deadline = time.monotonic() + WRITER_JOIN_TIMEOUT
+        for box in boxes:
+            box.close(timeout=max(0.1, deadline - time.monotonic()))
         th = self._accept_thread
         self._accept_thread = None
         if th is not None and th.is_alive():
@@ -129,36 +237,59 @@ class IpcServer:
                 conn, _addr = listener.accept()
             except OSError:
                 break
-            chan = proto.Channel(conn)
+            box = _Outbox(proto.Channel(conn), on_drop=self._note_drop,
+                          queue_size=self._queue_size)
             with self._clients_lock:
-                self._clients.append(chan)
+                self._clients.append(box)
             threading.Thread(
-                target=self._serve, args=(chan,), name="aris-ipc-client", daemon=True
+                target=self._serve, args=(box,), name="aris-ipc-client", daemon=True
             ).start()
 
-    def _drop(self, chan: proto.Channel) -> None:
-        chan.close()
+    def _drop(self, box: _Outbox) -> None:
+        box.close(timeout=1.0)
         with self._clients_lock:
             try:
-                self._clients.remove(chan)
+                self._clients.remove(box)
             except ValueError:
+                pass
+
+    def _note_drop(self, box: _Outbox) -> None:
+        """丢事件：计数 + **首次** warn（doc/16 1.2「捕获后至少 LOG.warn」，不许静默）。"""
+        with self._clients_lock:
+            self._dropped_total += 1
+            first = not self._drop_warned
+            # 先置位再 warn —— warn 自己会产生一条 log 事件再走一遍 _push，
+            # 不先置位就会无限递归。
+            self._drop_warned = True
+        if first:
+            try:
+                self._rt.logbus.warn(
+                    "本地接口事件队列已满（每连接上限 %d 条），开始丢弃事件 —— "
+                    "客户端读得太慢或已停止读取（之后不再重复提示）" % self._queue_size
+                )
+            except Exception:  # noqa: BLE001 —— 记不上日志也不能影响发事件的线程
                 pass
 
     # ------------------------------------------------------------------ 单连接
 
-    def _serve(self, chan: proto.Channel) -> None:
+    def _serve(self, box: _Outbox) -> None:
+        chan = box.chan
         cancel_sub = None
         try:
-            chan.settimeout(None)
+            # 握手阶段设超时：不然本机任意进程都能挂住一条连接线程（daemon 线程会一直堆）
+            chan.settimeout(self._handshake_timeout)
             hello = chan.recv()
             if hello is None:
                 return
             info = proto.check_handshake(hello, expect_role="client")
+            # 协商结果必须真的用上（doc/19 §3：双方取较小值）
+            agreed = proto.negotiate_proto(PROTO_VERSION, int(info["proto"]))
             source = {
                 "pid": info.get("pid", "?"),
                 "user": _current_user(),
             }
-            chan.send(proto.make_handshake("backend", os.getpid()))
+            chan.send(proto.make_handshake("backend", os.getpid(), proto=agreed))
+            chan.settimeout(None)
 
             while not self._stop.is_set():
                 msg = chan.recv()
@@ -168,7 +299,7 @@ class IpcServer:
                     continue  # 客户端不该发事件
                 if not proto.is_request(msg):
                     continue
-                cancel_sub = self._dispatch(chan, msg, source, cancel_sub)
+                cancel_sub = self._dispatch(box, msg, source, cancel_sub)
         except (HandshakeError, IpcError, OSError) as exc:
             self._rt.logbus.debug("本地接口连接结束：%s: %s" % (type(exc).__name__, exc))
         except Exception as exc:  # noqa: BLE001 —— 单个连接的问题不能拖垮后端
@@ -179,10 +310,13 @@ class IpcServer:
                     cancel_sub()
                 except Exception:  # noqa: BLE001
                     pass
-            self._drop(chan)
+            self._drop(box)
 
-    def _dispatch(self, chan: proto.Channel, msg: dict, source: dict,
+    def _dispatch(self, box: _Outbox, msg: dict, source: dict,
                   cancel_sub: Optional[Any]) -> Optional[Any]:
+        # 命令响应仍由读线程直接发（有发送锁保护，帧不会交错）。
+        # 事件推送一律走 box 的队列 + 写线程，绝不在发事件的线程里做 socket 写。
+        chan = box.chan
         msg_id = msg.get("id")
         cmd = msg.get("cmd")
         args = msg.get("args") or {}
@@ -200,7 +334,7 @@ class IpcServer:
                 cancel_sub()
             wanted = set(str(e) for e in events)
             cancel_sub = self._rt.subscribe(
-                lambda name, data: self._push(chan, wanted, name, data)
+                lambda name, data: self._push(box, wanted, name, data)
             )
             chan.send(proto.response_ok(msg_id, {"subscribed": sorted(wanted)}))
             return cancel_sub
@@ -222,14 +356,18 @@ class IpcServer:
             chan.send(proto.response_err(msg_id, "internal", "%s: %s" % (type(exc).__name__, exc)))
         return cancel_sub
 
-    def _push(self, chan: proto.Channel, wanted: set, name: str, data: dict) -> None:
-        """把 runtime 的事件推给订阅了的客户端。推送失败静默 —— 连接断开由读循环发现。"""
+    def _push(self, box: _Outbox, wanted: set, name: str, data: dict) -> None:
+        """把 runtime 的事件推给订阅了的客户端 —— **只入队，不做 socket 写**。
+
+        这个回调可能跑在节点线程 / 运行线程 / 调度线程 / 任何调 ``logbus`` 的线程里，
+        所以它**绝对不能阻塞**。队列满了丢事件并计数 + 首次 warn（见 :meth:`_note_drop`）。
+        """
         if name not in wanted:
             return
         try:
-            chan.send(proto.event(name, data))
-        except (IpcError, OSError):
-            pass
+            box.put(proto.event(name, data))
+        except Exception as exc:  # noqa: BLE001 —— 推送失败绝不能影响发事件的线程
+            self._rt.logbus.debug("事件入队失败：%s: %s" % (type(exc).__name__, exc))
 
 
 def _current_user() -> str:
@@ -239,4 +377,4 @@ def _current_user() -> str:
         return "?"
 
 
-__all__ = ["IpcServer", "DEFAULT_EVENTS", "cfgmod"]
+__all__ = ["IpcServer", "DEFAULT_EVENTS", "HANDSHAKE_TIMEOUT", "EVENT_QUEUE_SIZE"]

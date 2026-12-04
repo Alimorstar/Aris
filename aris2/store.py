@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -22,6 +24,22 @@ from .models import KIND_NORMAL, Chain, new_id, now_iso
 
 #: 链文件后缀。`.tmp` 是原子保存的中间产物，扫目录时要跳过。
 SUFFIX = ".json"
+
+#: 同一个目录的「写 tmp + os.replace」必须串行 —— 否则两个线程同时保存同一条链时，
+#: 一个还在写 tmp，另一个就 ``os.replace`` 撞上 ``[WinError 32] 另一个程序正在使用此文件``。
+#: 锁按**目录**分（同一个 root 的多个 ``ChainStore`` 实例也共用一把），不影响别的目录。
+_ROOT_LOCKS: Dict[str, threading.RLock] = {}
+_ROOT_LOCKS_GUARD = threading.Lock()
+
+
+def _root_lock(root: Path) -> threading.RLock:
+    key = str(Path(root).resolve())
+    with _ROOT_LOCKS_GUARD:
+        lock = _ROOT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _ROOT_LOCKS[key] = lock
+        return lock
 
 
 class ChainStore:
@@ -130,24 +148,32 @@ class ChainStore:
         """原子保存。已有文件就写回原路径（保留人工起的文件名），否则用规范名。
 
         保存前会 `validate()` —— 不让把自相矛盾的链写进磁盘。
+
+        **并发安全**：tmp 文件名带 pid + 随机后缀（不再固定 ``<chain_id>.json.tmp``），
+        并且「写 tmp + os.replace」整段在本目录的写锁里完成 —— 两个线程同时保存
+        同一条链也不会互相撞掉对方的 tmp 句柄。
         """
         chain.validate()
         chain.touch()
         self.ensure()
 
         target = self._find_path(chain.id) or self.path_for(chain.id)
-        tmp = target.with_name(target.name + ".tmp")
+        # tmp 名唯一化：pid + uuid4，避免并发保存同一条链共用一个 tmp 文件。
+        tmp = target.with_name(
+            "%s.%d.%s.tmp" % (target.name, os.getpid(), uuid.uuid4().hex)
+        )
         payload = json.dumps(chain.to_dict(), ensure_ascii=False, indent=2) + "\n"
-        try:
-            tmp.write_text(payload, encoding="utf-8")
-            os.replace(tmp, target)
-        except OSError as exc:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
-            raise SchemaError("写不了链文件 %s：%s" % (target, exc)) from exc
+        with _root_lock(self._root):
+            try:
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(tmp, target)
+            except OSError as exc:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                raise SchemaError("写不了链文件 %s：%s" % (target, exc)) from exc
         return target
 
     def create(self, name: str, kind: str = KIND_NORMAL, **fields) -> Chain:

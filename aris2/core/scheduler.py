@@ -30,7 +30,7 @@ from __future__ import annotations
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Optional, Set
 
 from ..errors import CommandError
 from ..models import (
@@ -111,6 +111,9 @@ class Scheduler:
         self._poll = max(0.2, float(poll_seconds))
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        #: 已经因为 ``next_run`` 非法警告过的链 id —— 每条链只 warn 一次，
+        #: 否则坏链会每 3 秒刷一条把日志刷爆。
+        self._bad_next_run: Set[str] = set()
 
     # ------------------------------------------------------------------ 生命周期
 
@@ -150,10 +153,14 @@ class Scheduler:
             try:
                 at = iso_to_ts(chain.next_run)
             except Exception:  # noqa: BLE001 —— 兜底：正常情况加载/保存时就被校验拦下了
-                self._rt.logbus.warn(
-                    "链 %s 的 next_run 不是合法时间：%r（已跳过）" % (chain.label, chain.next_run),
-                    chain_id=chain.id,
-                )
+                # 坏链只 warn 一次：不记的话每 3 秒一条，日志会被刷爆。
+                if chain.id not in self._bad_next_run:
+                    self._bad_next_run.add(chain.id)
+                    self._rt.logbus.warn(
+                        "链 %s 的 next_run 不是合法时间：%r（已跳过，之后不再重复报）"
+                        % (chain.label, chain.next_run),
+                        chain_id=chain.id,
+                    )
                 continue
             if at <= now:
                 due.append(chain)

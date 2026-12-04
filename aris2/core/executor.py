@@ -63,7 +63,12 @@ from ..logbus import LogBus
 from ..models import FAIL_TASK, Chain, Node, Task
 from .builtins import RunContext, build_injections
 from .chain_api import ChainBridge
-from .namespace import TASK_FN_NAME, compile_chain_preamble, compile_task
+from .namespace import (
+    TASK_FN_NAME,
+    collect_identifiers,
+    compile_chain_preamble,
+    compile_task,
+)
 
 # --------------------------------------------------------------------------- 状态常量
 
@@ -277,6 +282,9 @@ class ChainRunner:
         )
         self._ns.update(build_injections(self._ctx))
 
+        #: 链 preamble 里出现过的标识符 —— 节点函数不能叫这些（会盖掉链级变量）
+        self._chain_identifiers = collect_identifiers(chain.preamble)
+
         self._start_task_key = start_task
         self._start_node_key = start_node
 
@@ -414,6 +422,10 @@ class ChainRunner:
 
     def _post_run(self, result: ChainResult) -> None:
         """运行结束后的清理 + 收尾日志。"""
+        # 先把 ctx 封掉：被放弃的节点线程还握着 ctx / bridge，之后再调 log / chain / var
+        # 不该再往已结束的 run 上挂东西、不该再写磁盘。
+        self._ctx.mark_ended()
+
         if result.self_delete:
             # 节点要求清掉自己正在跑的这条（决策 30）
             if self._bridge.delete_chain(self._chain.id):
@@ -484,12 +496,34 @@ class ChainRunner:
 
         # ---- 编译任务函数：节点是它里面的嵌套函数 ----
         # 每次尝试都重新 exec —— 任务作用域（任务 preamble 的局部变量）是新的。
+        # 节点函数名要避开链 preamble / 任务 preamble 里出现过的标识符（以及内建名）。
+        avoid = set(self._chain_identifiers) | collect_identifiers(task.preamble)
         try:
-            code_obj, _names, _syntax_errors = compile_task(task, "<任务 %s>" % task.label)
+            code_obj, _names, _syntax_errors = compile_task(
+                task, "<任务 %s>" % task.label, avoid=avoid
+            )
         except Exception as exc:  # noqa: BLE001 —— 任务级代码坏了要报清楚
             msg = "任务 %s 编译失败：%s: %s" % (task.label, type(exc).__name__, exc)
             self._log("error", msg, task.id)
             return (TASK_FAILED, msg, outcomes)
+
+        # 重名节点：ctx.nodes 只保留第一个，这里记一条 warn（否则调用方会静默调错）
+        seen_names: Dict[str, str] = {}
+        dup_names: List[str] = []
+        for node in task.nodes:
+            if not node.name:
+                continue
+            if node.name in seen_names:
+                dup_names.append(node.name)
+            else:
+                seen_names[node.name] = node.id
+        if dup_names:
+            self._log(
+                "warn",
+                "任务 %s 里节点重名：%s —— ctx.nodes 里只保留第一个，用 id 区分更保险"
+                % (task.label, "、".join(sorted(set(dup_names)))),
+                task.id,
+            )
 
         by_id: Dict[str, Any] = {}
         by_name: Dict[str, Any] = {}
@@ -504,6 +538,16 @@ class ChainRunner:
                 task.label, type(exc).__name__, exc)
             self._log("error", msg, task.id)
             return (TASK_FAILED, msg, outcomes)
+
+        # preamble 里写 return 会让 task_fn 提前返回，__by_id__.update 从没执行 ——
+        # 不查的话每个节点都失败在「节点函数没有生成（内部错误）」，真因完全不报。
+        missing = [n.label for n in task.nodes if n.id not in by_id]
+        if missing:
+            msg = ("任务 %s 的 preamble 提前 return 或抛异常，导致节点函数没有注册"
+                   "（缺：%s）" % (task.label, "、".join(missing)))
+            self._log("error", msg, task.id)
+            return (TASK_FAILED, msg, outcomes)
+
         self._ctx.nodes = by_name
 
         cur: Optional[str] = start_node_id

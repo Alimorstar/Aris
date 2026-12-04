@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -14,12 +16,13 @@ from aris2.core.builtins import save_image
 from aris2.core.executor import (
     CHAIN_FAILED,
     CHAIN_OK,
+    CHAIN_STOPPED,
     STATUS_OK,
     ChainRunner,
 )
 from aris2.logbus import LogBus
 from aris2.models import KIND_TEMP
-from helpers import FakeBridge, chain, msgs, node, run, task
+from helpers import FakeBridge, chain, msgs, node, run, set_stop_later, task
 
 
 # --------------------------------------------------------------------------- 临时链
@@ -347,6 +350,92 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(len(d["tasks"]), 1)
         self.assertEqual(d["tasks"][0]["nodes"][0]["status"], STATUS_OK)
         self.assertIn("ms", d["tasks"][0]["nodes"][0])
+
+
+class EndedGuardTest(unittest.TestCase):
+    """缺陷 8：被放弃的节点线程在运行结束后仍能写日志和链文件。"""
+
+    def test_ctx_marked_ended_after_run(self):
+        c = chain([task("t1", [node("n1", "pass")])])
+        _, _, _, runner, _ = run(c)
+        self.assertTrue(runner._ctx.ended)
+        self.assertFalse(runner._ctx.var.enabled)
+
+    def test_log_after_end_is_noop_and_warns_once(self):
+        c = chain([task("t1", [node("n1", "pass")])])
+        _, _, bus, runner, _ = run(c)
+        before = len(msgs(bus))
+        runner._ctx.log.info("结束后的日志")
+        runner._ctx.log.error("结束后的错误")
+        runner._ctx.log("结束后的简写")
+        after = msgs(bus)
+        self.assertEqual(len(after) - before, 1)  # 只多一条 warn
+        self.assertNotIn("结束后的日志", after)
+        self.assertNotIn("结束后的错误", after)
+        self.assertNotIn("结束后的简写", after)
+        self.assertTrue(any("运行已结束" in m for m in after))
+
+    def test_chain_api_after_end_is_noop(self):
+        c = chain([task("t1", [node("n1", "pass")])])
+        _, bridge, bus, runner, _ = run(c)
+        saves = bridge.saves
+        deleted = list(bridge.deleted)
+        self.assertIsNone(runner._ctx.chain.clone_as_temp())
+        self.assertIsNone(runner._ctx.chain.update(name="改名字"))
+        self.assertIsNone(runner._ctx.chain.delete("chain-other"))
+        self.assertIsNone(runner._ctx.chain.set_next_run("2030-01-01T08:00:00"))
+        self.assertEqual(bridge.saves, saves)
+        self.assertEqual(bridge.deleted, deleted)
+        self.assertEqual(len(bridge.chains), 1)
+        self.assertEqual(bridge.chains["chain-1"].name, "测试链")
+        # 只读属性照常可读
+        self.assertEqual(runner._ctx.chain.id, "chain-1")
+
+    def test_var_after_end_is_noop(self):
+        c = chain([task("t1", [node("n1", "var.set('跑的时候', 1)")])])
+        _, _, _, runner, _ = run(c)
+        ctx = runner._ctx
+        ctx.var.set("结束后", 2)
+        ctx.var.done()
+        self.assertIsNone(ctx.var.get("结束后"))
+        self.assertFalse(ctx.var.has("结束后"))
+        self.assertEqual(ctx.var.list(), {})
+        self.assertEqual(ctx.var.scopes(), [])
+        self.assertFalse(ctx.var.is_done())
+        self.assertEqual(runner._ns["__vars__"], {"": {"跑的时候": 1}})
+
+    def test_abandoned_node_cannot_write_after_run(self):
+        """被放弃的节点线程跑完之后：日志不挂到已结束的 run 上、不再写磁盘。"""
+        c = chain([task("t1", [
+            node("n1", "import time\n"
+                      "time.sleep(0.8)\n"
+                      "log.info('迟到的日志')\n"
+                      "var.set('迟到的变量', 1)\n"
+                      "chain.clone_as_temp()"),
+            node("n2", "log.info('不该')"),
+        ])])
+        stop = threading.Event()
+        set_stop_later(stop, 0.1)
+        bus = LogBus(level="debug")
+        bridge = FakeBridge()
+        bridge.save_chain(c)
+        runner = ChainRunner(
+            chain=c.snapshot(), bridge=bridge, logbus=bus, run_id="run-1",
+            stop_event=stop, node_grace=0.05,
+        )
+        result = runner.run()
+        self.assertEqual(result.status, CHAIN_STOPPED)
+        saves = bridge.saves
+        # 等那个被放弃的线程真的跑完
+        for th in [t for t in threading.enumerate() if t.name == "aris-node"]:
+            th.join(5.0)
+        time.sleep(0.1)
+
+        self.assertNotIn("迟到的日志", msgs(bus))
+        self.assertNotIn("迟到的变量", runner._ns["__vars__"].get("", {}))
+        self.assertEqual(bridge.saves, saves)
+        self.assertEqual(len(bridge.chains), 1)
+        self.assertTrue(any("运行已结束" in m for m in msgs(bus)))
 
 
 if __name__ == "__main__":

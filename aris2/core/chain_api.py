@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional
 from ..errors import ValidationError
 from ..models import (
     KIND_TEMP,
+    MODE_MANUAL,
     MODE_ONCE,
     Chain,
     Schedule,
@@ -94,6 +95,11 @@ class ChainApi:
 
         允许的字段见 ``UPDATABLE_FIELDS``。未知字段直接报错 ——
         静默忽略会让人以为改成功了。
+
+        **在一份深拷贝上改，校验通过才落盘** —— ``bridge.get_chain()`` 给的是缓存里
+        那个对象本身，就地改它再 ``save_chain`` 的话，一旦 ``validate()`` 抛错，
+        磁盘没写、内存缓存却已经是坏链，而且目录指纹没变，``refresh_chains`` 永远不会
+        重载它（内存与磁盘永久不一致）。
         """
         unknown = [k for k in fields if k not in UPDATABLE_FIELDS]
         if unknown:
@@ -102,12 +108,14 @@ class ChainApi:
                 % (", ".join(sorted(unknown)), ", ".join(UPDATABLE_FIELDS))
             )
 
-        chain = self._bridge.get_chain(self._snapshot.id)
-        if chain is None:
+        current = self._bridge.get_chain(self._snapshot.id)
+        if current is None:
             raise ValidationError(
                 "链 %s 在磁盘上已经不存在了，无法 update（本次运行仍按内存快照继续）"
                 % self._snapshot.label
             )
+        # 深拷贝：改坏了也只是这份副本，缓存里的原对象一个字段都不动。
+        chain = copy.deepcopy(current)
 
         if "name" in fields:
             chain.name = str(fields["name"])
@@ -148,8 +156,10 @@ class ChainApi:
             iso = ts_to_iso(iso_to_ts(str(at)))
 
         self._state["requested_next_run"] = iso
-        chain = self._bridge.get_chain(self._snapshot.id)
-        if chain is not None:
+        current = self._bridge.get_chain(self._snapshot.id)
+        if current is not None:
+            # 同样在深拷贝上改：save_chain 失败时不该把 bridge 的缓存改脏。
+            chain = copy.deepcopy(current)
             chain.next_run = iso
             self._bridge.save_chain(chain)
         return iso or ""
@@ -162,7 +172,11 @@ class ChainApi:
         - 新链有**独立 UUID**、``kind="temp"``；
         - 和正常链**同目录、同格式**（doc/14 v0.4 决策 8）；
         - 临时链**运行成功后由执行器清除，失败留存**；
-        - 给了 ``next_run`` 就把 schedule 设成 ``once``，跑完不再排。
+        - 给了 ``next_run`` 就把 schedule 设成 ``once``，跑完不再排；
+        - **不给 ``next_run`` 就把 schedule 设成 ``manual``** —— 否则复制出来的
+          「不定时间」临时链会继承原链的 schedule（比如 ``daily 08:00``），
+          后端一重启 ``Runtime.start`` 的 ``ensure_next_run`` 就给它算一个 next_run
+          写回磁盘，临时链自己排上日程、失败留存的越堆越多。
         """
         clone = copy.deepcopy(self._snapshot)
         clone.id = new_id()
@@ -176,6 +190,7 @@ class ChainApi:
 
         if next_run is None:
             clone.next_run = None
+            clone.schedule = Schedule(mode=MODE_MANUAL)
         else:
             iso = ts_to_iso(iso_to_ts(str(next_run)))
             clone.next_run = iso

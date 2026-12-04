@@ -62,6 +62,10 @@ class LogHelper:
 
     def _emit(self, level: str, msg: Any) -> None:
         c = self._ctx
+        if c.ended:
+            # 运行已结束（被放弃的节点线程还在跑）—— 不再往已结束的 run 上挂日志
+            c.note_ended_call("log.%s" % level)
+            return
         self._bus.emit(
             level,
             str(msg),
@@ -264,10 +268,40 @@ def save_image(data: Any, name: Optional[str] = None, fmt: str = "png",
 
 # --------------------------------------------------------------------------- RunContext
 
+class GuardedChainApi:
+    """包一层 :class:`ChainApi`：运行结束后（``ctx.ended``）所有方法变 no-op + 一条 warn。
+
+    被放弃的节点线程还握着 ``chain`` 的引用 —— 运行结束之后再调
+    ``clone_as_temp()`` / ``delete()`` / ``update()`` 就会继续写磁盘。
+    只读属性（``id`` / ``is_temp``）不受影响。
+    """
+
+    def __init__(self, api: ChainApi, ctx: "RunContext"):
+        self._api = api
+        self._ctx = ctx
+
+    def __getattr__(self, name: str) -> Any:
+        attr = getattr(self._api, name)
+        if not callable(attr):
+            return attr
+
+        def _guarded(*args: Any, **kwargs: Any) -> Any:
+            if self._ctx.ended:
+                self._ctx.note_ended_call("chain.%s" % name)
+                return None
+            return attr(*args, **kwargs)
+
+        return _guarded
+
+
 class RunContext:
     """传给节点函数的唯一参数。
 
     一个链运行一个实例；每跑一个节点就 ``rebind()`` 一次切换任务 / 节点。
+
+    ``ended``：运行结束后置 True。之后 ``log`` / ``chain`` / ``var`` 全部变成 no-op
+    （首次记一条 warn，之后不再刷屏）—— 被放弃的节点线程不该再往已结束的 run 上
+    挂日志、不该再写磁盘。
     """
 
     def __init__(
@@ -294,6 +328,10 @@ class RunContext:
         self.node_name = ""
         #: 当前是任务的第几次尝试（重试时递增）
         self.attempt = 0
+        #: 运行是否已经结束（见类文档）
+        self.ended = False
+        self._ended_lock = threading.Lock()
+        self._ended_warned = False
 
         self._chain = chain
         self._logbus = logbus
@@ -303,13 +341,38 @@ class RunContext:
 
         self.log = LogHelper(logbus, self)
         self.var = VarHelper(
-            ns.setdefault("__vars__", {}), "", "", resolve_task=resolve_task
+            ns.setdefault("__vars__", {}), "", "",
+            resolve_task=resolve_task,
+            on_disabled=self.note_ended_call,
         )
-        self.chain = ChainApi(bridge, chain, state)
+        self.chain = GuardedChainApi(ChainApi(bridge, chain, state), self)
         self.proc = ProcApi(stop_event)
         #: 同任务里其他节点的函数：``{"节点名": 函数, ...}``。节点代码可以直接 ``节点二()``。
         #: 每次进入一个任务时由执行器重新绑定。
         self.nodes: Dict[str, Any] = {}
+
+    # ------------------------------------------------------------------ 运行结束
+
+    def mark_ended(self) -> None:
+        """运行结束。之后的 log / chain / var 调用全部变成 no-op。"""
+        self.ended = True
+        self.var.enabled = False
+
+    def note_ended_call(self, what: str) -> None:
+        """运行结束后被调用的提示 —— **整个运行只记一条** warn，不刷屏。"""
+        with self._ended_lock:
+            first = not self._ended_warned
+            self._ended_warned = True
+        if not first:
+            return
+        self._logbus.emit(
+            "warn",
+            "运行已结束，%s 之后的调用已忽略（只提示这一次）" % what,
+            chain_id=self.chain_id,
+            task_id=self.task_id,
+            node_id=self.node_id,
+            run_id=self.run_id,
+        )
 
     # ------------------------------------------------------------------ 切换
 

@@ -244,8 +244,8 @@ class Node:
             raise ValidationError(
                 "%s（%s）的 max_visits 必须 ≥ 1，实际是 %d" % (where, self.id, self.max_visits)
             )
-        if self.next == self.id or self.on_error == self.id:
-            raise ValidationError("%s（%s）不能跳到自己" % (where, self.id))
+        # 自跳（next / on_error 指向自己）**允许** —— doc/15 §5.4 的「等待 + 重试循环」
+        # 就是 on_error 跳回自己。环靠 max_visits 兜底。
 
     @property
     def label(self) -> str:

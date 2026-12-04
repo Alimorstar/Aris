@@ -149,10 +149,11 @@ def is_event(msg: Any) -> bool:
 
 # --------------------------------------------------------------------------- 握手
 
-def make_handshake(role: str, pid: int, proto: int = PROTO_VERSION) -> dict:
+def make_handshake(role: str, pid: int, proto: Optional[int] = None) -> dict:
+    """造握手帧。``proto`` 不给就用本端 ``PROTO_VERSION``（**调用时**读，不绑死定义时的值）。"""
     return {
         "magic": PROTO_MAGIC,
-        "proto": int(proto),
+        "proto": int(PROTO_VERSION if proto is None else proto),
         "role": role,
         "pid": int(pid),
         "app": APP_NAME,
@@ -193,11 +194,15 @@ class Channel:
 
     - **发送有锁**：事件推送和命令响应可能并发写同一个 socket。
     - **接收精确读帧**：不依赖 socket 边界。
+    - **关闭不抢发送锁**：``close()`` 先 ``shutdown()`` 再 ``close()``。如果关的时候
+      还要等 ``_send_lock``，而某个线程正卡在 ``sendall``（客户端不读、TCP 窗口满），
+      ``close()`` 就永远返回不了 —— 后端 ``stop()`` 会死锁在这里（见 server.py ``_Outbox``）。
     """
 
     def __init__(self, sock: socket.socket):
         self._sock = sock
         self._send_lock = threading.Lock()
+        self._close_lock = threading.Lock()
         self._closed = False
 
     @property
@@ -264,10 +269,20 @@ class Channel:
     # ------------------------------------------------------------------ 关
 
     def close(self) -> None:
-        with self._send_lock:
+        """关通道。**不依赖发送锁** —— 卡在 ``sendall`` 的线程靠 ``shutdown`` 立刻失败。
+
+        可以重复调用。
+        """
+        with self._close_lock:
             if self._closed:
                 return
             self._closed = True
+        # 先 shutdown：让另一个线程里阻塞的 sendall / recv 立刻报错返回，
+        # 否则它们要等到 TCP 超时（可能几分钟）才醒。
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         try:
             self._sock.close()
         except OSError:

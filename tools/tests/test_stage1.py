@@ -2,7 +2,8 @@
 
 覆盖（每条都对应蓝图 5.1 的验收项）：
   - schema 往返、未知键保留、schema 版本过新拒绝
-  - 校验：缺字段、类型错、id 重复、跳转指向不存在的节点、自己跳自己、on_fail 非法、max_visits < 1
+  - 校验：缺字段、类型错、id 重复、跳转指向不存在的节点、on_fail 非法、max_visits < 1
+    （自跳允许，靠 max_visits 兜底）
   - schedule 四种 mode 的合法性
   - 快照独立性（运行中的链不受磁盘改动影响的基础）
   - 祖先 / 后代 / 顺序回落 / 未知引用
@@ -298,12 +299,17 @@ class ModelValidationTest(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Chain.from_dict(d).validate()
 
-    def test_self_jump_rejected(self):
+    def test_self_jump_allowed(self):
+        """自跳允许 —— doc/15 §5.4 的「等待 + 重试循环」靠 on_error 跳回自己。"""
         d = make_chain_dict()
         d["tasks"][0]["nodes"][0]["next"] = "n1"
-        with self.assertRaises(ValidationError) as ctx:
-            Chain.from_dict(d).validate()
-        self.assertIn("不能跳到自己", str(ctx.exception))
+        d["tasks"][0]["nodes"][0]["on_error"] = "n1"
+        d["tasks"][0]["nodes"][0]["max_visits"] = 5
+        chain = Chain.from_dict(d)
+        chain.validate()  # 不抛
+        node = chain.tasks[0].nodes[0]
+        self.assertEqual(node.next, node.id)
+        self.assertEqual(node.on_error, node.id)
 
     def test_bad_on_fail(self):
         d = make_chain_dict()

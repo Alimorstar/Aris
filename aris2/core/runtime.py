@@ -23,7 +23,14 @@ from typing import Any, Callable, Deque, Dict, List, Optional
 
 from .. import config as cfgmod
 from ..config import Config
-from ..errors import CommandError
+from ..errors import (
+    ChainNotFound,
+    CommandError,
+    NodeNotFound,
+    SchemaError,
+    TaskNotFound,
+    ValidationError,
+)
 from ..logbus import LogBus, LogRecord
 from ..models import Chain, iso_to_ts, new_id, now_iso
 from ..store import ChainStore
@@ -62,13 +69,19 @@ class RunHandle:
 
 
 class _FileSink:
-    """把日志按天追加到 ``data/logs/aris-YYYYMMDD.log``。"""
+    """把日志按天追加到 ``data/logs/aris-YYYYMMDD.log``。
 
-    def __init__(self, directory: Path):
+    落盘失败**不能静默**（doc/16 1.2：捕获后至少 ``LOG.warn``）—— 但也不能刷屏，
+    所以同一个 sink 只 warn 一次。
+    """
+
+    def __init__(self, directory: Path, logbus: Optional[LogBus] = None):
         self._dir = Path(directory)
         self._lock = threading.Lock()
         self._day = ""
         self._path: Optional[Path] = None
+        self._logbus = logbus
+        self._warned = False
 
     def __call__(self, rec: LogRecord) -> None:
         day = time.strftime("%Y%m%d", time.localtime(rec.ts))
@@ -82,6 +95,7 @@ class _FileSink:
             prefix,
             rec.msg,
         )
+        error: Optional[OSError] = None
         with self._lock:
             try:
                 if day != self._day or self._path is None:
@@ -90,8 +104,15 @@ class _FileSink:
                     self._path = self._dir / ("aris-%s.log" % day)
                 with self._path.open("a", encoding="utf-8") as fh:
                     fh.write(line)
-            except OSError:
-                pass  # 落盘失败不该影响运行；ring buffer 里还有
+            except OSError as exc:
+                error = exc
+        # 锁外再 warn：logbus.warn 会回头调本 sink，锁内 warn 会自己把自己锁死。
+        if error is not None and not self._warned:
+            self._warned = True
+            if self._logbus is not None:
+                self._logbus.warn(
+                    "日志落盘失败（之后不再重复报）：%s: %s" % (type(error).__name__, error)
+                )
 
 
 class Runtime:
@@ -111,6 +132,29 @@ class Runtime:
         "shutdown": ("_cmd_shutdown", ()),
     }
 
+    #: 参数名 → 期望类型。``handle`` 按这张表校验**类型**（doc/19 §5.1：
+    #: ``bad_args`` = 「参数名不对 / 类型不对」），不通过就抛 ``CommandError("bad_args")``，
+    #: 而不是让 ``TypeError`` / ``ValueError`` 冒到 IPC 层被兜成 ``internal``。
+    #: ``bool`` 不算 ``int``（``True`` 当 1 会静默出怪结果）。
+    _ARG_TYPES: Dict[str, type] = {
+        "key": str,
+        "kind": str,
+        "task": str,
+        "node": str,
+        "chain": str,
+        "trigger": str,
+        "level": str,
+        "n": int,
+        "limit": int,
+    }
+
+    #: 命令名 → 必填参数名。
+    _REQUIRED_ARGS = {
+        "get_chain": ("key",),
+        "run_chain": ("key",),
+        "stop_chain": ("key",),
+    }
+
     def __init__(
         self,
         config: Optional[Config] = None,
@@ -126,7 +170,7 @@ class Runtime:
             level=str(self.config.get("log.level", "info")),
         )
         if self.config.get("log.to_file", True):
-            self.logbus.set_sink(_FileSink(cfgmod.logs_dir()))
+            self.logbus.set_sink(_FileSink(cfgmod.logs_dir(), self.logbus))
 
         self._lock = threading.RLock()
         self._chains: Dict[str, Chain] = {}
@@ -138,6 +182,8 @@ class Runtime:
         self._stop = threading.Event()
         self._shutdown = threading.Event()
         self._started_at = 0.0
+        #: 日志订阅回调出错只 warn 一次（避免刷屏）
+        self._log_sub_warned = False
 
         self._scheduler = Scheduler(
             self, poll_seconds=float(self.config.get("exec.poll_seconds", 3.0))
@@ -202,12 +248,22 @@ class Runtime:
         return True
 
     def iter_chains(self) -> List[Chain]:
+        """锁内拷贝一份**快照**列表。
+
+        给快照而不是缓存对象本身：调用方（``ensure_next_run`` 之类）拿到之后会就地改
+        ``next_run`` 再 ``save_chain``，万一保存失败，缓存不能被改脏。
+        """
         with self._lock:
-            return list(self._chains.values())
+            return [c.snapshot() for c in self._chains.values()]
 
     # ================================================================== ChainBridge
 
     def save_chain(self, chain: Chain) -> None:
+        """把链写进磁盘，**写成功才更新缓存**。
+
+        失败（校验不过 / 写不进去）时缓存原封不动 —— 内存和磁盘必须一致，
+        否则目录指纹没变、``refresh_chains`` 永远不会重载，坏链会一直留在内存里。
+        """
         self.store.save(chain)
         with self._lock:
             self._chains[chain.id] = chain.snapshot()
@@ -222,14 +278,31 @@ class Runtime:
         return ok
 
     def get_chain(self, chain_id: str) -> Optional[Chain]:
+        """取一条链的**快照**（深拷贝）。
+
+        返回缓存对象本身的话，调用方（比如 ``ChainApi.update``）就地改它、
+        之后 ``store.save`` 又校验失败，磁盘没写而内存已经是坏链 —— 所以这里
+        一律给副本，让调用方**没法**把缓存改脏。
+
+        「文件坏了」不能当成「文件没了」：只捕 :class:`ChainNotFound`，
+        ``SchemaError`` / ``ValidationError`` 记 error 后原样抛出，
+        否则节点里的 ``chain.update()`` 会报「链在磁盘上已经不存在了」，把用户引向错的方向。
+        """
         with self._lock:
             hit = self._chains.get(chain_id)
         if hit is not None:
-            return hit
+            return hit.snapshot()
         try:
             return self.store.load(chain_id)
-        except Exception:  # noqa: BLE001 —— 找不到 / 坏文件都当没有
+        except ChainNotFound:
             return None
+        except (SchemaError, ValidationError) as exc:
+            self.logbus.error(
+                "链文件 %s 读不出来（不是「不存在」）：%s: %s"
+                % (chain_id, type(exc).__name__, exc),
+                chain_id=chain_id,
+            )
+            raise
 
     def list_chains(self) -> List[dict]:
         return [self._chain_brief(c) for c in self.iter_chains()]
@@ -268,8 +341,14 @@ class Runtime:
         for cb in subs:
             try:
                 cb("log", payload)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001 —— 订阅者的问题不影响后端
+                # 不许静默吞错（doc/16 1.2）；但同一来源只记一次，避免刷屏。
+                if not self._log_sub_warned:
+                    self._log_sub_warned = True
+                    self.logbus.warn(
+                        "日志订阅回调出错（之后不再重复报）：%s: %s"
+                        % (type(exc).__name__, exc)
+                    )
 
     # ================================================================== 运行
 
@@ -296,8 +375,16 @@ class Runtime:
                     "同时最多跑 %d 条链，现在已经有 %d 条在跑" % (limit, len(self._runs)),
                 )
 
-        # 受理阶段校验：链存在、任务/节点存在、节点已暴露
-        plan_tasks(snapshot, start_task, start_node)
+        # 受理阶段校验：链存在、任务/节点存在、节点已暴露。
+        # ``plan_tasks`` 里 ``chain.find_task`` 抛的是 TaskNotFound / ValidationError，
+        # 不是 CommandError —— 不接住的话会一路冒到 IPC 层被兜成 ``internal``
+        # （那是「后端内部出错」的语义），``bad_start`` 永远不生效。
+        if start_node is not None:
+            self._check_node_name_not_ambiguous(snapshot, start_node)
+        try:
+            plan_tasks(snapshot, start_task, start_node)
+        except (TaskNotFound, NodeNotFound, ValidationError) as exc:
+            raise CommandError("bad_start", str(exc)) from exc
 
         run_id = new_id()
         stop_event = threading.Event()
@@ -321,6 +408,27 @@ class Runtime:
         self.emit_event("run", dict(handle.to_dict(), state="started"))
         thread.start()
         return handle.to_dict()
+
+    def _check_node_name_not_ambiguous(self, chain: Chain, start_node: str) -> None:
+        """``plan_tasks`` 找节点时把「名字有多个匹配」的 ValidationError 和「找不到」一起
+        ``continue`` 吞掉，最后只报 ``node_not_found`` —— 真因（歧义）丢了。
+
+        这里按同样的顺序先自己解析一遍：只有当**所有任务都没命中**、而其中某个任务
+        是因为名字歧义才没命中时，才把歧义原样报出来（否则以 ``plan_tasks`` 的结果为准，
+        ``node_not_found`` / ``node_not_exposed`` 语义不变）。
+        """
+        ambiguity: Optional[ValidationError] = None
+        for t in chain.tasks:
+            try:
+                t.find_node(start_node)
+            except NodeNotFound:
+                continue
+            except ValidationError as exc:
+                ambiguity = exc
+                continue
+            return  # 有任务命中了，交给 plan_tasks 走正常流程
+        if ambiguity is not None:
+            raise CommandError("bad_start", str(ambiguity))
 
     def _run_thread(self, snapshot: Chain, handle: RunHandle,
                     start_task: Optional[str], start_node: Optional[str]) -> None:
@@ -452,7 +560,7 @@ class Runtime:
 
     def handle(self, cmd: str, args: Optional[dict] = None,
                source: Optional[dict] = None) -> Any:
-        """统一命令入口。未知命令 / 未知参数都抛 ``CommandError``。"""
+        """统一命令入口。未知命令 / 未知参数 / 缺必填 / 类型不对都抛 ``CommandError``。"""
         entry = self._COMMANDS.get(cmd)
         if entry is None:
             raise CommandError("unknown_command", "未知命令：%s" % cmd)
@@ -465,6 +573,30 @@ class Runtime:
                 "命令 %s 不接受这些参数：%s（可接受：%s）"
                 % (cmd, ", ".join(sorted(unknown)), ", ".join(allowed) or "无"),
             )
+        for name in self._REQUIRED_ARGS.get(cmd, ()):
+            if name not in args:
+                raise CommandError(
+                    "bad_args",
+                    "命令 %s 缺少必填参数：%s（可接受：%s）"
+                    % (cmd, name, ", ".join(allowed) or "无"),
+                )
+        for name in sorted(args):
+            want = self._ARG_TYPES.get(name)
+            if want is None:
+                continue
+            value = args[name]
+            if value is None:
+                continue  # 显式 None = 「不给」，交给处理方法自己判
+            if want is int and isinstance(value, bool):
+                ok = False
+            else:
+                ok = isinstance(value, want)
+            if not ok:
+                raise CommandError(
+                    "bad_args",
+                    "命令 %s 的参数 %s 应该是 %s，实际是 %s（%r）"
+                    % (cmd, name, want.__name__, type(value).__name__, value),
+                )
         if source:
             self.logbus.info(
                 "命令 %s 来自 pid=%s user=%s" % (cmd, source.get("pid", "?"), source.get("user", "?")),
@@ -514,14 +646,17 @@ class Runtime:
         with self._lock:
             running = [h.to_dict() for h in self._runs.values()]
             limit = int(self.config.get("general.max_parallel", 2))
-            chains = self._chains
+        # **锁内拷贝**再遍历 —— 持着引用在锁外遍历 `.values()` 会被
+        # 并发的 save_chain / delete_chain 改 dict，抛
+        # ``RuntimeError: dictionary changed size during iteration``。
+        chains = self.iter_chains()
         if key is None:
             return {
                 "running": running,
                 "running_count": len(running),
                 "max_parallel": limit,
                 "chain_count": len(chains),
-                "temp_chain_count": sum(1 for c in chains.values() if c.is_temp),
+                "temp_chain_count": sum(1 for c in chains if c.is_temp),
                 "uptime": (time.time() - self._started_at) if self._started_at else 0.0,
             }
         chain = self._resolve_chain(key)
@@ -540,12 +675,14 @@ class Runtime:
         chain_id = None
         if chain:
             chain_id = self._resolve_chain(chain).id
-        return [
-            r.to_dict()
-            for r in self.logbus.tail(
+        try:
+            records = self.logbus.tail(
                 n=n, chain_id=chain_id, task_id=task, node_id=node, level=level
             )
-        ]
+        except ValueError as exc:
+            # 未知 level 不能静默退化成「不过滤」—— 那是调用方的参数错，不是内部错。
+            raise CommandError("bad_args", str(exc)) from exc
+        return [r.to_dict() for r in records]
 
     def _cmd_get_history(self, key: Optional[str] = None, limit: int = 50) -> List[dict]:
         chain_id = self._resolve_chain(key).id if key else None

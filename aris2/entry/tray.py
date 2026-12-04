@@ -35,7 +35,12 @@ WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
 WM_APP = 0x8000
-WM_TASKBARCREATED = WM_APP + 1
+#: 托盘回调消息
+WM_TRAY_CALLBACK = WM_APP + 2
+#: ``TaskbarCreated`` 是**注册消息**，必须用 ``RegisterWindowMessageW`` 取（值在
+#: 0xC000~0xFFFF）。写死 ``WM_APP + 1``（0x8001）永远收不到 —— explorer.exe 崩溃 / 重启后
+#: 托盘图标会消失且**静默失效**，只能重启后端。真实值在建窗口时取，存在实例上。
+TASKBAR_CREATED_MSG = "TaskbarCreated"
 
 NIM_ADD = 0x00000000
 NIM_DELETE = 0x00000002
@@ -71,6 +76,7 @@ def _setup_prototypes() -> None:
         return
     user32 = ctypes.windll.user32
     shell32 = ctypes.windll.shell32
+    kernel32 = ctypes.windll.kernel32
 
     user32.DefWindowProcW.restype = ctypes.c_ssize_t
     user32.DefWindowProcW.argtypes = [
@@ -104,7 +110,10 @@ def _setup_prototypes() -> None:
     user32.CreatePopupMenu.restype = wintypes.HMENU
     user32.AppendMenuW.restype = wintypes.BOOL
     user32.AppendMenuW.argtypes = [
-        wintypes.HMENU, wintypes.UINT, wintypes.UINT_PTR, wintypes.LPCWSTR,
+        # UINT_PTR 不是一个指针大小的无符号整数；ctypes.wintypes 里**没有**这个成员
+        # （写 wintypes.UINT_PTR 会让 _setup_prototypes 每次都抛 AttributeError，
+        #  托盘因此永远起不来、只降级）。用 c_size_t 才是 64 位下正确的宽度。
+        wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR,
     ]
     user32.TrackPopupMenu.restype = ctypes.c_int
     user32.TrackPopupMenu.argtypes = [
@@ -117,11 +126,30 @@ def _setup_prototypes() -> None:
     user32.SetForegroundWindow.argtypes = [wintypes.HWND]
     user32.GetCursorPos.restype = wintypes.BOOL
     user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    # 注册消息（TaskbarCreated）：返回 UINT，值在 0xC000~0xFFFF
+    user32.RegisterWindowMessageW.restype = wintypes.UINT
+    user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+
+    # 模块句柄在 64 位下是 64 位指针 —— 不声明 restype 的话默认 c_long，会被截断
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 
     shell32.Shell_NotifyIconW.restype = wintypes.BOOL
     shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(_NOTIFYICONDATAW)]
 
     _PROTOTYPES_SET = True
+
+
+def register_taskbar_created() -> int:
+    """取 ``TaskbarCreated`` 的真实消息值（0 表示取不到）。
+
+    单独抽成函数：自测要验它，又不想真建窗口 / 真加托盘图标（有副作用）。
+    """
+    _setup_prototypes()
+    try:
+        return int(ctypes.windll.user32.RegisterWindowMessageW(TASKBAR_CREATED_MSG) or 0)
+    except Exception:  # noqa: BLE001 —— 取不到就当没有这个通知
+        return 0
 
 
 class _WNDCLASSEXW(ctypes.Structure):
@@ -180,6 +208,8 @@ class Tray:
         self._class_name = "ArisTrayWindow"
         self._wndproc = None  # 必须留引用，否则会被 GC 掉导致回调崩溃
         self._nid = None
+        #: ``RegisterWindowMessageW("TaskbarCreated")`` 的真实值，建窗口时取
+        self._wm_taskbar_created = 0
 
     # ------------------------------------------------------------------ 生命周期
 
@@ -233,6 +263,9 @@ class Tray:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
 
+        # TaskbarCreated 必须用注册消息的真实值（0xC000~0xFFFF），不能写死 0x8001
+        self._wm_taskbar_created = register_taskbar_created()
+
         def _wndproc(hwnd, msg, wparam, lparam):
             return self._handle(hwnd, msg, wparam, lparam)
 
@@ -262,7 +295,7 @@ class Tray:
         nid.hWnd = self._hwnd
         nid.uID = 1
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
-        nid.uCallbackMessage = WM_APP + 2
+        nid.uCallbackMessage = WM_TRAY_CALLBACK
         nid.hIcon = ctypes.windll.user32.LoadIconW(None, IDI_APPLICATION)
         nid.szTip = "Aris 任务链调度器"
         return nid
@@ -293,7 +326,7 @@ class Tray:
             if msg in (WM_RBUTTONUP, WM_LBUTTONUP, WM_LBUTTONDBLCLK):
                 self._show_menu()
                 return 0
-            if msg == WM_TASKBARCREATED:
+            if msg == self._wm_taskbar_created and self._wm_taskbar_created:
                 # 资源管理器重启后图标要重新加
                 try:
                     self._add_icon()

@@ -92,8 +92,13 @@ def _hide_console() -> None:
 
 
 def main(flags: Optional[Dict[str, Any]] = None,
-         out: Optional[TextIO] = None, err: Optional[TextIO] = None) -> int:
-    """起后端。返回退出码。"""
+         out: Optional[TextIO] = None, err: Optional[TextIO] = None,
+         lock: Optional[SingleInstance] = None) -> int:
+    """起后端。返回退出码。
+
+    ``lock`` 可以传一个自定义名字的 :class:`SingleInstance`（自测用），
+    不传就用「安装目录哈希」那把真锁。
+    """
     flags = flags or {}
     out = out or sys.stdout
     err = err or sys.stderr
@@ -101,7 +106,8 @@ def main(flags: Optional[Dict[str, Any]] = None,
     if not flags.get("keep_console"):
         _hide_console()
 
-    lock = SingleInstance()
+    if lock is None:
+        lock = SingleInstance()
     try:
         got = lock.acquire()
     except OSError as exc:

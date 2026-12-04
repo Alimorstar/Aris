@@ -176,8 +176,18 @@ class McpServer:
                 self._log("收到非 JSON 行，已忽略：%s" % exc)
                 continue
             if not isinstance(msg, dict):
+                # 不是对象也要回一个 JSON-RPC 错误（-32600），不能装没看见 ——
+                # 静默忽略会让 harness 以为连接坏了。
+                self._write(_err(None, -32600, "请求必须是 JSON 对象，实际是 %s"
+                                 % _type_name(msg)))
                 continue
-            response = self._handle(msg)
+            # 单条请求的任何异常都不能把 MCP 进程带走
+            try:
+                response = self._handle(msg)
+            except Exception as exc:  # noqa: BLE001 —— 协议层兜底
+                self._log("处理请求 %r 出错：%s: %s" % (msg.get("method"), type(exc).__name__, exc))
+                response = _err(msg.get("id"), -32603, "内部错误：%s: %s"
+                                % (type(exc).__name__, exc))
             if response is not None:
                 self._write(response)
         self._close_client()
@@ -196,20 +206,34 @@ class McpServer:
     def _handle(self, msg: dict) -> Optional[dict]:
         method = msg.get("method")
         msg_id = msg.get("id")
-        params = msg.get("params") or {}
 
         # 通知（没有 id）不回响应
         if msg_id is None:
             return None
 
-        if method == "initialize":
-            return _ok(msg_id, self._initialize(params))
-        if method == "ping":
-            return _ok(msg_id, {})
-        if method == "tools/list":
-            return _ok(msg_id, {"tools": TOOLS})
-        if method == "tools/call":
-            return _ok(msg_id, self._tools_call(params))
+        if not isinstance(method, str):
+            return _err(msg_id, -32600, "method 必须是字符串，实际是 %s" % _type_name(method))
+
+        params = msg.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            # params 是数组 / 字符串 / 数字 —— 以前这里直接 params.get() 抛 AttributeError，
+            # 整个 MCP 进程带堆栈退出。
+            return _err(msg_id, -32602, "params 必须是对象，实际是 %s" % _type_name(params))
+
+        try:
+            if method == "initialize":
+                return _ok(msg_id, self._initialize(params))
+            if method == "ping":
+                return _ok(msg_id, {})
+            if method == "tools/list":
+                return _ok(msg_id, {"tools": TOOLS})
+            if method == "tools/call":
+                return _ok(msg_id, self._tools_call(params))
+        except Exception as exc:  # noqa: BLE001 —— 单条请求出错不能带走进程
+            self._log("方法 %s 处理出错：%s: %s" % (method, type(exc).__name__, exc))
+            return _err(msg_id, -32603, "内部错误：%s: %s" % (type(exc).__name__, exc))
 
         return _err(msg_id, -32601, "未知方法：%s" % method)
 
@@ -224,10 +248,21 @@ class McpServer:
 
     def _tools_call(self, params: dict) -> dict:
         name = params.get("name")
-        arguments = params.get("arguments") or {}
-        mapping = _TOOL_MAP.get(str(name))
+        if not isinstance(name, str):
+            return _tool_error("参数 name 必须是字符串（tool 名），实际是 %s" % _type_name(name))
+        mapping = _TOOL_MAP.get(name)
         if mapping is None:
             return _tool_error("未知 tool：%s（可用：%s）" % (name, ", ".join(sorted(_TOOL_MAP))))
+
+        arguments = params.get("arguments")
+        if arguments is None:
+            arguments = {}
+        # 按 TOOLS 里声明的 inputSchema 校验：必填 / 类型 / enum / 数值范围 / 未知参数。
+        # 不校验的话，缺 chain 会把后端的 TypeError 当 tool 错误回给 AI，
+        # kind:"Normal"（大小写错）会静默返回空。
+        problem = _validate_arguments(name, _schema_of(name), arguments)
+        if problem is not None:
+            return _tool_error(problem)
 
         backend_cmd, arg_map = mapping
         kwargs: Dict[str, Any] = {}
@@ -269,6 +304,96 @@ class McpServer:
             except Exception:  # noqa: BLE001
                 pass
             self._client = None
+
+
+# --------------------------------------------------------------------------- 入参校验
+
+_JSON_TYPE_NAMES = {
+    type(None): "null",
+    bool: "布尔",
+    int: "整数",
+    float: "小数",
+    str: "字符串",
+    list: "数组",
+    dict: "对象",
+}
+
+
+def _type_name(value: Any) -> str:
+    """给 AI 看的中文类型名。"""
+    return _JSON_TYPE_NAMES.get(type(value), type(value).__name__)
+
+
+def _schema_of(tool_name: str) -> dict:
+    for tool in TOOLS:
+        if tool["name"] == tool_name:
+            return tool.get("inputSchema") or {}
+    return {}
+
+
+def _type_ok(expected: str, value: Any) -> bool:
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    return True  # 不认识的类型声明不拦
+
+
+def _validate_arguments(tool: str, schema: dict, arguments: Any) -> Optional[str]:
+    """按 ``inputSchema`` 校验入参。不合格返回**中文**说明，合格返回 ``None``。
+
+    校验项：arguments 是不是对象、未知参数、必填、类型、enum、数值范围。
+    ``null`` 一律当「没给」处理（AI 客户端很爱把可选参数写成 null）。
+    """
+    if not isinstance(arguments, dict):
+        return "参数 arguments 必须是对象，实际是 %s" % _type_name(arguments)
+
+    props: Dict[str, Any] = schema.get("properties") or {}
+    required = schema.get("required") or []
+
+    if schema.get("additionalProperties") is False:
+        unknown = sorted(k for k in arguments if k not in props)
+        if unknown:
+            allowed = "、".join(sorted(props)) or "（无参数）"
+            return "未知参数：%s。tool %s 只接受：%s" % ("、".join(unknown), tool, allowed)
+
+    for key in required:
+        if key not in arguments or arguments[key] is None:
+            return "缺少必填参数 %s。tool %s 的必填参数：%s" % (
+                key, tool, "、".join(required),
+            )
+
+    for key, value in arguments.items():
+        spec = props.get(key)
+        if spec is None or value is None:
+            continue
+        expected = spec.get("type")
+        if expected and not _type_ok(expected, value):
+            return "参数 %s 类型不对：应该是 %s，实际是 %s（%r）" % (
+                key, expected, _type_name(value), value,
+            )
+        enum = spec.get("enum")
+        if enum is not None and value not in enum:
+            return "参数 %s 取值不合法：只能是 %s 之一，实际是 %r" % (
+                key, " / ".join(str(e) for e in enum), value,
+            )
+        if expected in ("integer", "number") and isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            low = spec.get("minimum")
+            high = spec.get("maximum")
+            if low is not None and value < low:
+                return "参数 %s 太小：最小 %s，实际 %r" % (key, low, value)
+            if high is not None and value > high:
+                return "参数 %s 太大：最大 %s，实际 %r" % (key, high, value)
+    return None
 
 
 # --------------------------------------------------------------------------- JSON-RPC

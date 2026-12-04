@@ -50,6 +50,8 @@ def __aris_task__(__by_id__, __by_name__):
 
 from __future__ import annotations
 
+import ast
+import builtins as _builtins
 import keyword
 import re
 import textwrap
@@ -73,6 +75,10 @@ RESERVED_NAMES = frozenset({
     "check_stop", "stop_requested", "sleep", "report",
 })
 
+#: 内建名（``type`` / ``open`` / ``list`` …）—— 节点函数不能叫这些，
+#: 否则同任务所有节点的内建调用都会被顶掉。
+BUILTIN_NAMES = frozenset(dir(_builtins))
+
 #: 完成标记的键前缀。规范写法：`var.set("done:<节点id>", True)`。
 DONE_PREFIX = "done:"
 
@@ -82,8 +88,53 @@ DEFAULT_SCOPE = ""
 
 # --------------------------------------------------------------------------- 名字
 
-def node_function_name(node: Node, index: int, used: Set[str]) -> str:
-    """给节点函数起个合法、不撞名的名字。"""
+def collect_identifiers(code: str) -> Set[str]:
+    """从一段代码里收集出现过的标识符名（给节点函数起名时避开用）。
+
+    收集：``ast.Name.id`` / ``ast.alias.name``（含 ``asname``）/
+    ``FunctionDef.name`` / ``ClassDef.name`` / ``arg.arg`` / ``global`` / ``nonlocal``。
+    解析不了（语法错误）就返回空集 —— 不影响调用方。
+    """
+    out: Set[str] = set()
+    if not (code or "").strip():
+        return out
+    try:
+        tree = ast.parse(_prepare(code))
+    except (SyntaxError, ValueError):
+        return out
+    for item in ast.walk(tree):
+        if isinstance(item, ast.Name):
+            out.add(item.id)
+        elif isinstance(item, ast.alias):
+            out.add(item.name)
+            if item.asname:
+                out.add(item.asname)
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            out.add(item.name)
+        elif isinstance(item, ast.arg):
+            out.add(item.arg)
+        elif isinstance(item, (ast.Global, ast.Nonlocal)):
+            out.update(item.names)
+    return out
+
+
+def node_function_name(
+    node: Node,
+    index: int,
+    used: Set[str],
+    avoid: Optional[Set[str]] = None,
+) -> str:
+    """给节点函数起个合法、不撞名的名字。
+
+    除了本任务已有的节点函数名（``used``）和注入名（``RESERVED_NAMES``），
+    还要避开：
+
+    - ``avoid``：调用方传进来的「链 preamble / 任务 preamble 里出现过的标识符」
+      —— 节点函数定义在任务函数里，会盖掉同名的外层变量；
+    - ``BUILTIN_NAMES``：``type`` / ``open`` / ``list`` 之类，
+      顶掉之后同任务所有节点的内建调用都会坏掉。
+    """
+    extra = set(avoid or ())
     candidate = (node.name or "").strip()
     if (
         candidate
@@ -91,6 +142,8 @@ def node_function_name(node: Node, index: int, used: Set[str]) -> str:
         and not keyword.iskeyword(candidate)
         and not candidate.startswith("__")
         and candidate not in RESERVED_NAMES
+        and candidate not in BUILTIN_NAMES
+        and candidate not in extra
         and candidate not in used
     ):
         used.add(candidate)
@@ -99,7 +152,12 @@ def node_function_name(node: Node, index: int, used: Set[str]) -> str:
     base = "node_%d" % index
     name = base
     n = 1
-    while name in used or name in RESERVED_NAMES:
+    while (
+        name in used
+        or name in RESERVED_NAMES
+        or name in BUILTIN_NAMES
+        or name in extra
+    ):
         name = "%s_%d" % (base, n)
         n += 1
     used.add(name)
@@ -109,30 +167,76 @@ def node_function_name(node: Node, index: int, used: Set[str]) -> str:
 # --------------------------------------------------------------------------- 语法检查
 
 def _prepare(code: str) -> str:
-    """统一 tab，避免和生成的缩进混用导致 TabError。"""
-    body = code or "pass"
-    if "\t" in body:
-        body = body.expandtabs(4)
-    return body
+    """统一**行首**缩进里的 tab，避免和生成的缩进混用导致 TabError。
+
+    只改每行行首的空白 —— **行内内容一个字都不动**（字符串字面量里的真实 TAB
+    必须原样保留）。只有空白的代码整段变成 ``pass``（否则编译会报一个毫无意义的
+    「expected an indented block」）。
+    """
+    body = code if (code or "").strip() else "pass"
+    if "\t" not in body:
+        return body
+    out: List[str] = []
+    for line in body.split("\n"):
+        stripped = line.lstrip(" \t")
+        indent = line[: len(line) - len(stripped)]
+        out.append(indent.expandtabs(4) + stripped)
+    return "\n".join(out)
 
 
 #: 语法预检包装的层数（``def _outer():`` + 可选的绑定行 + ``def _f():``），
 #: 用来把行号换算回节点原始行号。实际值在 ``check_node_syntax`` 里按有没有绑定行算。
 _CHECK_BASE_OFFSET = 2
 
-#: 扫节点代码里的 ``nonlocal a, b`` 声明
+#: ``ast.parse`` 失败时的兜底：扫 ``nonlocal a, b`` 声明（去掉了行尾注释）
 _NONLOCAL_RE = re.compile(r"^[ \t]*nonlocal[ \t]+(.+)$", re.MULTILINE)
 
 
 def _nonlocal_names(code: str) -> List[str]:
-    """节点代码里 ``nonlocal`` 声明的名字。"""
+    """节点代码里 ``nonlocal`` 声明的名字。
+
+    用 ``ast`` 收集 ``ast.Nonlocal`` —— 正则会把行尾注释（``nonlocal x  # 注释``）
+    一起当成名字，导致绑定行生成不出来、合法节点被误判成语法错误。
+    """
     names: List[str] = []
+    tree = None
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        tree = None
+
+    if tree is not None:
+        for item in ast.walk(tree):
+            if isinstance(item, ast.Nonlocal):
+                for name in item.names:
+                    if name not in names:
+                        names.append(name)
+        return names
+
+    # 兜底：代码本身有语法错误时 ast 解析不了，退回正则（去掉行尾注释）
     for match in _NONLOCAL_RE.finditer(code or ""):
         for part in match.group(1).split(","):
-            name = part.strip()
+            name = part.split("#")[0].strip()
             if name.isidentifier() and name not in names:
                 names.append(name)
     return names
+
+
+#: 节点里出现这些就是「静默失败」：函数体一行都不会执行，却记成成功。
+def _forbidden_in_node(code: str) -> Optional[str]:
+    """节点里 ``yield`` / ``await`` / 顶层 ``async def`` → 中文错误消息。"""
+    try:
+        tree = ast.parse(code or "")
+    except (SyntaxError, ValueError):
+        return None  # 语法错误由后面的 compile 统一报
+    for item in ast.walk(tree):
+        if isinstance(item, (ast.Yield, ast.YieldFrom)):
+            return "节点里不能用 yield / yield from（节点是普通函数，不是生成器）"
+        if isinstance(item, ast.Await):
+            return "节点里不能用 await（节点是普通函数，不是协程）"
+        if isinstance(item, ast.AsyncFunctionDef):
+            return "节点里不能用 async def（节点是普通函数，不是协程）"
+    return None
 
 
 def check_node_syntax(code: str, label: str) -> Optional[str]:
@@ -152,6 +256,9 @@ def check_node_syntax(code: str, label: str) -> Optional[str]:
     预检只管语法，不管作用域对不对。
     """
     body = _prepare(code)
+    problem = _forbidden_in_node(body)
+    if problem:
+        return problem
     names = _nonlocal_names(body)
     bind = ("    %s\n" % " = ".join(names + ["None"])) if names else ""
     offset = _CHECK_BASE_OFFSET + (1 if names else 0)
@@ -182,6 +289,7 @@ def compile_chain_preamble(code: str, filename: str) -> Optional[CodeType]:
 def compile_task(
     task: Task,
     filename: str,
+    avoid: Optional[Set[str]] = None,
 ) -> Tuple[CodeType, Dict[str, str], Dict[str, str]]:
     """把一个任务编译成一个函数（节点是它里面的嵌套函数）。
 
@@ -190,6 +298,9 @@ def compile_task(
     - ``code_obj``：``exec(code_obj, ns)`` 后得到 ``ns[TASK_FN_NAME]``；
     - ``函数名``：``{节点id: 函数名}``；
     - ``语法错误表``：``{节点id: 中文错误消息}`` —— 这些节点的函数体被换成了 ``raise``。
+
+    ``avoid``：节点函数名要额外避开的标识符（调用方传链 preamble / 任务 preamble
+    里出现过的名字）。不传就是老行为，不破坏现有调用方。
     """
     used: Set[str] = set()
     names: Dict[str, str] = {}
@@ -201,7 +312,7 @@ def compile_task(
         parts.append(textwrap.indent(preamble, "    ") + "\n")
 
     for index, node in enumerate(task.nodes):
-        fname = node_function_name(node, index, used)
+        fname = node_function_name(node, index, used, avoid)
         names[node.id] = fname
         problem = check_node_syntax(node.code, node.label)
         if problem is None:
@@ -213,10 +324,19 @@ def compile_task(
         parts.append(textwrap.indent(body, "        ") + "\n")
 
     by_id = ", ".join("%r: %s" % (nid, fn) for nid, fn in names.items())
-    by_name = ", ".join(
-        "%r: %s" % (node.name or names[node.id], names[node.id])
-        for node in task.nodes
-    )
+
+    # 重名节点：**只保留第一个**。后写的覆盖前写的会让 ``ctx.nodes["同名"]`` 指向
+    # 最后一个节点，静默调错。执行器另外记一条 warn。
+    seen_names: Set[str] = set()
+    by_name_items: List[str] = []
+    for node in task.nodes:
+        key = node.name or names[node.id]
+        if key in seen_names:
+            continue
+        seen_names.add(key)
+        by_name_items.append("%r: %s" % (key, names[node.id]))
+    by_name = ", ".join(by_name_items)
+
     parts.append("    %s.update({%s})\n" % (REG_BY_ID, by_id))
     parts.append("    %s.update({%s})\n" % (REG_BY_NAME, by_name))
 
@@ -247,13 +367,26 @@ class VarHelper:
         task_id: str = "",
         node_id: str = "",
         resolve_task: Optional[Any] = None,
+        enabled: bool = True,
+        on_disabled: Optional[Any] = None,
     ):
         self._root = root
         self._task_id = task_id
         self._node_id = node_id
         self._resolve = resolve_task
+        #: 关掉之后所有方法变 no-op（运行已结束，被放弃的节点线程不该再写东西）
+        self.enabled = enabled
+        self._on_disabled = on_disabled
 
     # ------------------------------------------------------------------ 内部
+
+    def _off(self, what: str) -> None:
+        """已关掉：通知一下（调用方负责只提示一次），不报错。"""
+        if self._on_disabled is not None:
+            try:
+                self._on_disabled("var.%s" % what)
+            except Exception:  # noqa: BLE001 —— 提示失败不能把节点搞崩
+                pass
 
     def rebind(self, task_id: str, node_id: str) -> None:
         """切到下一个节点时更新「当前任务 / 当前节点」。"""
@@ -288,12 +421,21 @@ class VarHelper:
 
     def set(self, key: str, value: Any, task: Any = None) -> None:
         """写一个二级变量。"""
+        if not self.enabled:
+            self._off("set")
+            return
         self._bucket(self._scope(task))[str(key)] = value
 
     def get(self, key: str, default: Any = None, task: Any = None) -> Any:
+        if not self.enabled:
+            self._off("get")
+            return default
         return self._bucket(self._scope(task)).get(str(key), default)
 
     def has(self, key: str, task: Any = None) -> bool:
+        if not self.enabled:
+            self._off("has")
+            return False
         return str(key) in self._bucket(self._scope(task))
 
     def clear(self, key: Optional[str] = None, task: Any = None) -> None:
@@ -301,6 +443,9 @@ class VarHelper:
 
         **不会删掉一级变量本身**（那个任务 UUID 键还在，只是空了）。
         """
+        if not self.enabled:
+            self._off("clear")
+            return
         bucket = self._bucket(self._scope(task))
         if key is None:
             bucket.clear()
@@ -309,10 +454,16 @@ class VarHelper:
 
     def list(self, task: Any = None) -> Dict[str, Any]:
         """该作用域下所有二级变量（浅拷贝）。"""
+        if not self.enabled:
+            self._off("list")
+            return {}
         return dict(self._bucket(self._scope(task)))
 
     def scopes(self) -> List[str]:
         """当前存在的一级变量（任务 UUID / ``""``）。"""
+        if not self.enabled:
+            self._off("scopes")
+            return []
         return list(self._root)
 
     # ------------------------------------------------------------------ 完成标记
@@ -322,12 +473,21 @@ class VarHelper:
 
     def done(self, node_id: Optional[str] = None) -> None:
         """标记节点已完成。写**当前任务**的作用域（天然按任务隔离）。"""
+        if not self.enabled:
+            self._off("done")
+            return
         self.set(self._done_key(node_id), True, task=self._task_id)
 
     def is_done(self, node_id: Optional[str] = None) -> bool:
         """节点是否已完成。默认查当前节点。"""
+        if not self.enabled:
+            self._off("is_done")
+            return False
         return bool(self.get(self._done_key(node_id), False, task=self._task_id))
 
     def undone(self, node_id: Optional[str] = None) -> None:
         """撤销完成标记。"""
+        if not self.enabled:
+            self._off("undone")
+            return
         self.clear(self._done_key(node_id), task=self._task_id)

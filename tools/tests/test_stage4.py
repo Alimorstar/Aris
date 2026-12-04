@@ -467,5 +467,245 @@ class PortRangeTest(unittest.TestCase):
         self.assertEqual(proto.read_port_files(), [])
 
 
+# --------------------------------------------------------------------------- 通道关闭（死锁根因）
+
+class ChannelCloseTest(unittest.TestCase):
+    """``Channel.close()`` 不能等发送锁 —— 卡在 ``sendall`` 的线程靠 ``shutdown`` 立刻失败。"""
+
+    def _pair(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        cli = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        cli.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        cli.connect(srv.getsockname())
+        conn, _ = srv.accept()
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        self.addCleanup(conn.close)
+        self.addCleanup(cli.close)
+        return cli, conn
+
+    def test_close_breaks_blocked_sendall(self):
+        cli, _peer = self._pair()
+        chan = proto.Channel(cli)
+
+        started = threading.Event()
+        finished = threading.Event()
+
+        def _spam():
+            started.set()
+            try:
+                for _ in range(5000):
+                    chan.send({"pad": "x" * 60000})
+            except IpcError:
+                pass
+            finally:
+                finished.set()
+
+        th = threading.Thread(target=_spam, daemon=True)
+        th.start()
+        self.assertTrue(started.wait(2.0))
+        # 让发送线程把两端缓冲都写满、真的卡在 sendall 里
+        deadline = time.time() + 3.0
+        while time.time() < deadline and finished.is_set() is False:
+            time.sleep(0.05)
+            if not th.is_alive():
+                break
+        self.assertTrue(th.is_alive(), "发送线程没卡住，测不出 close() 的行为")
+
+        # close() 必须在超时内返回（不能等 _send_lock）
+        closer = threading.Thread(target=chan.close, daemon=True)
+        closer.start()
+        closer.join(timeout=3.0)
+        self.assertFalse(closer.is_alive(), "Channel.close() 卡在发送锁上（会拖死 IpcServer.stop()）")
+        # 卡住的 sendall 立刻失败，写线程能收工
+        self.assertTrue(finished.wait(timeout=3.0), "shutdown() 没让阻塞的 sendall 立刻失败")
+
+    def test_close_is_idempotent(self):
+        cli, _peer = self._pair()
+        chan = proto.Channel(cli)
+        chan.close()
+        chan.close()
+        self.assertTrue(chan.closed)
+        with self.assertRaises(IpcError):
+            chan.send({"a": 1})
+
+
+# --------------------------------------------------------------------------- 慢客户端 / 死锁回归
+
+class SlowSubscriberTest(ServerCase):
+    """第 1 条：订阅后不读 + 大量事件 → 发事件的线程不能被阻塞，``stop()`` 必须能返回。"""
+
+    def _stuck_server(self, **kw):
+        srv = IpcServer(self.rt, write_ports=False, **kw)
+        self.addCleanup(srv.stop)
+        return srv, srv.start()
+
+    def _subscriber_that_never_reads(self, port):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.settimeout(5.0)
+        self.addCleanup(sock.close)
+        sock.connect(("127.0.0.1", port))
+        chan = proto.Channel(sock)
+        chan.send(proto.make_handshake("client", os.getpid()))
+        self.assertIsNotNone(chan.recv())
+        chan.send(proto.request(1, "subscribe", {"events": ["log"]}))
+        return chan  # 之后永远不 recv —— 模拟 Ctrl+S / `logs --follow | more` / 挂起的进程
+
+    def _flood(self, n=200, size=200_000):
+        done = threading.Event()
+
+        def _run():
+            try:
+                for _ in range(n):
+                    self.rt.emit_event("log", {"msg": "x" * size})
+            finally:
+                done.set()
+
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+        return th, done
+
+    @staticmethod
+    def _stop_within(server, timeout=6.0):
+        th = threading.Thread(target=server.stop, daemon=True)
+        th.start()
+        th.join(timeout=timeout)
+        return not th.is_alive()
+
+    def test_stop_returns_when_subscriber_never_reads(self):
+        srv, port = self._stuck_server(event_queue_size=16)
+        self._subscriber_that_never_reads(port)
+        _th, done = self._flood()
+        self.assertTrue(
+            done.wait(timeout=8.0),
+            "发事件的线程被阻塞了 —— 事件推送还在发事件的线程里同步写 socket",
+        )
+        self.assertTrue(
+            self._stop_within(srv, 6.0),
+            "IpcServer.stop() 死锁了（后端退不掉、单实例互斥量不释放）",
+        )
+
+    def test_refresh_chains_not_blocked_by_stuck_subscriber(self):
+        srv, port = self._stuck_server(event_queue_size=16)
+        self._subscriber_that_never_reads(port)
+        _th, done = self._flood()
+        self.assertTrue(done.wait(timeout=8.0))
+        t0 = time.monotonic()
+        self.rt.refresh_chains(force=True)  # 内部 logbus.info
+        self.assertLess(
+            time.monotonic() - t0, 5.0, "refresh_chains 被卡住的订阅者拖住了",
+        )
+        self.assertTrue(self._stop_within(srv, 6.0))
+
+    def test_dropped_events_are_counted_and_warned_once(self):
+        """第 5 条：丢事件必须计数 + 首次 warn，不能静默（doc/16 1.2）。"""
+        srv, port = self._stuck_server(event_queue_size=8)
+        self._subscriber_that_never_reads(port)
+        warns = []
+        with mock.patch.object(self.rt.logbus, "warn",
+                               side_effect=lambda msg, **_kw: warns.append(msg)):
+            _th, done = self._flood(n=200)
+            self.assertTrue(done.wait(timeout=8.0))
+        self.assertGreater(srv.dropped_events, 0, "队列满了却没计数")
+        self.assertEqual(len(warns), 1, "丢事件只该 warn 一次，实际 %d 次：%r" % (len(warns), warns))
+        self.assertIn("队列已满", warns[0])
+
+    def test_handshake_timeout_disconnects_idle_client(self):
+        """第 10 条：握手帧没超时的话，本机任意进程都能挂住一条连接线程。"""
+        srv, port = self._stuck_server(handshake_timeout=0.5)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(5.0)
+        self.addCleanup(sock.close)
+        sock.connect(("127.0.0.1", port))
+        # 什么都不发
+        timed_out = False
+        data = None
+        t0 = time.monotonic()
+        try:
+            data = sock.recv(64)
+        except TimeoutError:
+            timed_out = True
+        except OSError:
+            data = b""
+        elapsed = time.monotonic() - t0
+        self.assertFalse(timed_out, "服务端没有在握手超时后断开空闲连接")
+        self.assertEqual(data, b"")
+        self.assertGreaterEqual(elapsed, 0.3, "断得太快了，说明不是握手超时触发的")
+
+    def test_notice_event_is_delivered(self):
+        """第 8 条：daemon 推的 notice 事件要能收到。"""
+        from aris2.ipc import server as servermod
+        self.assertIn("notice", servermod.DEFAULT_EVENTS)
+        with self.client(port=self.port) as c:
+            got = c.subscribe()  # 不给事件名 → 用 DEFAULT_EVENTS
+            self.assertIn("notice", got)
+            self.rt.emit_event("notice", {"level": "warn", "msg": "前端尚未实现"})
+            for msg in c.iter_events(timeout=3.0):
+                self.assertEqual(msg["event"], "notice")
+                self.assertEqual(msg["data"]["msg"], "前端尚未实现")
+                break
+            else:
+                self.fail("没收到 notice 事件")
+
+
+# --------------------------------------------------------------------------- 版本协商 / 死代码
+
+class ProtoNegotiationTest(ServerCase):
+
+    def test_server_replies_with_negotiated_proto(self):
+        """第 6 条：服务端必须回**协商后**的版本，不是自己的 PROTO_VERSION。"""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(3.0)
+        self.addCleanup(sock.close)
+        sock.connect(("127.0.0.1", self.port))
+        chan = proto.Channel(sock)
+        chan.send(proto.make_handshake("client", os.getpid(), proto=0))
+        reply = chan.recv()
+        self.assertIsNotNone(reply)
+        # 双方取较小值：min(PROTO_VERSION=1, 0) == 0，而不是服务端自己的 1
+        self.assertEqual(reply["proto"], 0)
+
+    def test_client_uses_negotiated_proto(self):
+        """第 6 条：客户端要用协商后的值，不能原样存后端回的那一版。"""
+        fake = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        fake.bind(("127.0.0.1", 0))
+        fake.listen(1)
+        self.addCleanup(fake.close)
+        fake_port = fake.getsockname()[1]
+
+        def _serve():
+            try:
+                conn, _ = fake.accept()
+                chan = proto.Channel(conn)
+                chan.recv()
+                chan.send(proto.make_handshake("backend", os.getpid(), proto=5))
+                time.sleep(1.0)
+                conn.close()
+            except OSError:
+                pass
+
+        threading.Thread(target=_serve, daemon=True).start()
+        with IpcClient.connect(timeout=2.0, port=fake_port) as c:
+            self.assertEqual(c.backend_info["proto"], 5)
+            self.assertEqual(c.proto_version, 1, "客户端该用 min(1, 5)=1，而不是后端回的 5")
+
+
+class DeadCodeTest(unittest.TestCase):
+    """第 9 条：死代码 / 错误的导出。"""
+
+    def test_client_has_no_dead_current_user(self):
+        from aris2.ipc import client as clientmod
+        self.assertFalse(hasattr(clientmod, "_current_user"))
+
+    def test_server_all_does_not_export_cfgmod(self):
+        from aris2.ipc import server as servermod
+        self.assertNotIn("cfgmod", servermod.__all__)
+        self.assertIn("IpcServer", servermod.__all__)
+        self.assertIn("DEFAULT_EVENTS", servermod.__all__)
+
+
 if __name__ == "__main__":
     unittest.main()
