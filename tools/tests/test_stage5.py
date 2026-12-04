@@ -818,6 +818,26 @@ class TrayTest(unittest.TestCase):
             tray._handle(4242, tray._wm_taskbar_created, 0, 0)
         self.assertEqual(added, [True], "TaskbarCreated 没触发重新加图标")
 
+    def test_tray_callback_message_opens_menu(self):
+        """托盘图标发来的是 WM_TRAY_CALLBACK，鼠标事件在 lParam 低字 —— 必须按这个拆。
+
+        以前直接比 ``msg == WM_RBUTTONUP``（0x0205 vs 0x8002），菜单永远打不开。
+        """
+        from aris2.entry import tray as traymod
+
+        tray = traymod.Tray(_FakeRuntime())
+        tray._hwnd = 4242
+        opened = []
+        tray._show_menu = lambda: opened.append(True)
+
+        tray._handle(4242, traymod.WM_TRAY_CALLBACK, 1, traymod.WM_RBUTTONUP)
+        tray._handle(4242, traymod.WM_TRAY_CALLBACK, 1, traymod.WM_LBUTTONUP)
+        self.assertEqual(opened, [True, True], "点托盘图标没弹菜单")
+
+        # 托盘回调里的其它事件（比如鼠标移动）不该弹菜单
+        tray._handle(4242, traymod.WM_TRAY_CALLBACK, 1, 0x0200)  # WM_MOUSEMOVE
+        self.assertEqual(len(opened), 2)
+
     def test_setup_prototypes_declares_module_handle_restype(self):
         """第 7 条：GetModuleHandleW 必须声明 restype（64 位下默认 c_long 会截断）。"""
         from ctypes import wintypes

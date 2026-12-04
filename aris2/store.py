@@ -202,6 +202,10 @@ class ChainStore:
 
         默认送回收站。回收站失败时**不静默成功**：返回 False，由调用方决定怎么办
         （执行器会记 warn，临时链则留在原地 —— 宁可留着也不悄悄永久删）。
+
+        这里**不抢** ``save()`` 那把目录写锁：``os.replace`` 是原子的，删和写撞在一起
+        最多是「谁后到谁说了算」，不会出现半个文件。真正要防的「删了又被收尾写回来」
+        由 ``Runtime.apply_after_run`` 处理（链不在缓存 / 磁盘上了就直接跳过）。
         """
         path = self._find_path(chain_id)
         if path is None:

@@ -26,8 +26,12 @@
 **控制台运行**（``start_node``）：
   - 起始节点必须 ``expose=True``，否则 ``CommandError``；
   - **只跑这一个任务**；
-  - **只限制失败后的回退**（``on_error`` 指向上级 → 拒绝并记日志）；
-    正常流程（``next``）走到一个在图上是上级的节点**不算回退，不禁止**。
+  - **只限制失败后的回退**：``on_error`` 的目标是起始节点的**真上级**
+    （``graph.upstream``：能走到起始节点、且声明在它之前）→ 拒绝并记日志；
+  - 判据**不是**「目标在不在起始节点的子图里」—— 顺序回落
+    （``graph.sequential_next``）能把执行流带到子图外的节点，从那里失败后
+    ``on_error`` 到另一个也不是上级的节点，**必须放行**；
+  - 正常流程（``next``）走到一个在图上是上级的节点**不算回退，不禁止**。
 
 **停止**：``stop_event``。节点之间检查；节点跑在 daemon 线程里，
 真卡死不响应停止的会被标记「已放弃」，线程留着（不强杀 Python 线程，那不安全）。
@@ -180,12 +184,16 @@ def plan_tasks(
     chain: Chain,
     start_task: Optional[str] = None,
     start_node: Optional[str] = None,
-) -> List[Tuple[Task, Optional[str], Optional[set]]]:
-    """算出这次运行要跑哪些任务：``[(任务, 起始节点id, 允许集合)]``。
+) -> List[Tuple[Task, Optional[str], Optional[str]]]:
+    """算出这次运行要跑哪些任务：``[(任务, 起始节点id, 控制台起始节点id)]``。
 
     - 都不给 → 全部任务，顺序跑
     - 只给 ``start_task`` → 从那个任务开始往后跑
-    - 给了 ``start_node`` → **只跑它所在的那个任务**，并算出控制台允许集合
+    - 给了 ``start_node`` → **只跑它所在的那个任务**，并把控制台起始节点记下来
+      （第三个元素）。执行器用它判断「失败后的回退是不是退到上级」。
+
+    第三个元素是**起始节点 id 本身**，不是「允许集合」—— 顺序回落能走到集合外的
+    节点，用集合判定会把合法跳转误拒（见模块文档）。
 
     校验失败抛 ``CommandError``。**受理阶段就能调它** —— 这样 CLI / MCP 能在
     真正开跑之前把「节点没暴露」「节点不存在」这类错误同步返回给调用方。
@@ -222,7 +230,7 @@ def plan_tasks(
                     "节点 %s 属于任务 %s，不是指定的 %s"
                     % (found_node.label, found_task.label, wanted.label),
                 )
-        return [(found_task, found_node.id, graph.console_scope(found_task, found_node.id))]
+        return [(found_task, found_node.id, found_node.id)]
 
     if start_task is not None:
         wanted = chain.find_task(start_task)
@@ -334,7 +342,7 @@ class ChainRunner:
 
     # ------------------------------------------------------------------ 选任务
 
-    def _select_tasks(self) -> List[Tuple[Task, Optional[str], Optional[set]]]:
+    def _select_tasks(self) -> List[Tuple[Task, Optional[str], Optional[str]]]:
         """见模块级 :func:`plan_tasks`。"""
         return plan_tasks(self._chain, self._start_task_key, self._start_node_key)
 
@@ -369,7 +377,7 @@ class ChainRunner:
             self._post_run(result)
             return result
 
-        for task, start_node_id, allowed in plan:
+        for task, start_node_id, console_start in plan:
             if self._stop.is_set():
                 result.status = CHAIN_STOPPED
                 break
@@ -381,7 +389,7 @@ class ChainRunner:
                 self._log("debug", "任务 %s 已禁用，跳过" % task.label, task.id)
                 continue
 
-            tr = self._run_task(task, start_node_id, allowed)
+            tr = self._run_task(task, start_node_id, console_start)
             result.tasks.append(tr)
 
             if tr.status == TASK_STOPPED:
@@ -451,7 +459,7 @@ class ChainRunner:
     # ------------------------------------------------------------------ 任务
 
     def _run_task(self, task: Task, start_node_id: Optional[str],
-                  allowed: Optional[set]) -> TaskResult:
+                  console_start: Optional[str]) -> TaskResult:
         started = time.time()
         attempts = 0
         status = TASK_OK
@@ -461,7 +469,7 @@ class ChainRunner:
         while True:
             attempts += 1
             status, error, outcomes = self._run_task_once(
-                task, attempts, start_node_id, allowed
+                task, attempts, start_node_id, console_start
             )
             if status in (TASK_OK, TASK_ABORTED, TASK_STOPPED):
                 break
@@ -487,7 +495,7 @@ class ChainRunner:
         return result
 
     def _run_task_once(self, task: Task, attempt: int, start_node_id: Optional[str],
-                       allowed: Optional[set]) -> Tuple[str, str, List[NodeOutcome]]:
+                       console_start: Optional[str]) -> Tuple[str, str, List[NodeOutcome]]:
         outcomes: List[NodeOutcome] = []
         index = graph.node_index(task)
         attempted: set = set()
@@ -595,7 +603,7 @@ class ChainRunner:
                 is_error_jump = True
 
             if nxt:
-                target = self._check_jump(task, node, nxt, allowed, is_error_jump)
+                target = self._check_jump(task, node, nxt, console_start, is_error_jump)
                 if target is _REJECTED:
                     return (TASK_FAILED, "跳转被拒绝", outcomes)
                 if target is None:
@@ -611,10 +619,16 @@ class ChainRunner:
         return (TASK_OK, "", outcomes)
 
     def _check_jump(self, task: Task, from_node: Node, target: str,
-                    allowed: Optional[set], is_error: bool = False) -> Any:
+                    console_start: Optional[str], is_error: bool = False) -> Any:
         """检查一次显式跳转。返回目标 id / ``None``（回落）/ ``_REJECTED``。
 
-        **只有失败后的回退（``on_error``）才受控制台范围限制。**
+        **只有失败后的回退（``on_error``）才受控制台范围限制**，而且只禁
+        「退到起始节点的**真上级**」（``graph.upstream``：能走到起始节点、且声明在它之前）。
+
+        判据不能用「目标在不在起始节点的子图里」：顺序回落
+        （``graph.sequential_next``）会把执行流带到子图外的节点，从那里
+        ``on_error`` 到一个也不是上级的节点，用集合判定会误拒。
+
         正常流程（``next``）走到一个在图上是上级的节点**不算回退**，不禁止
         —— 用户的例子：节点 2 下面有个入口能回到节点 0，从那里走是允许的。
         """
@@ -623,10 +637,14 @@ class ChainRunner:
             self._log("error", "跳转目标不存在：%s → %s（已按顺序回落继续）"
                       % (from_node.label, target), task.id, from_node.id)
             return None
-        if is_error and allowed is not None and target not in allowed:
+        if is_error and console_start is not None \
+                and graph.is_upstream(task, console_start, target):
+            start_node = index.get(console_start)
+            start_label = start_node.label if start_node is not None else console_start
             msg = JumpRejected(
                 from_node.label, index[target].label,
-                "控制台运行不允许失败后回退到 %s 的上级" % from_node.label,
+                "控制台是从节点 %s 开始运行的，失败后不允许回退到它的上级"
+                % start_label,
             )
             self._log("error", str(msg), task.id, from_node.id)
             return _REJECTED

@@ -323,7 +323,15 @@ class Tray:
             if msg == WM_COMMAND:
                 self._on_command(int(wparam) & 0xFFFF)
                 return 0
+            if msg == WM_TRAY_CALLBACK:
+                # 托盘图标发来的是**回调消息**（uCallbackMessage = WM_TRAY_CALLBACK），
+                # 鼠标事件在 lParam 的低字里 —— 直接比 msg 永远比不上（0x8002 ≠ 0x0205），
+                # 菜单就永远打不开。
+                if int(lparam) & 0xFFFF in (WM_RBUTTONUP, WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                    self._show_menu()
+                return 0
             if msg in (WM_RBUTTONUP, WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                # 兜底：万一有人把窗口本身当点击目标（历史行为，保留）
                 self._show_menu()
                 return 0
             if msg == self._wm_taskbar_created and self._wm_taskbar_created:

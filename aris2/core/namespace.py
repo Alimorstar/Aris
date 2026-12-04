@@ -224,18 +224,28 @@ def _nonlocal_names(code: str) -> List[str]:
 
 #: 节点里出现这些就是「静默失败」：函数体一行都不会执行，却记成成功。
 def _forbidden_in_node(code: str) -> Optional[str]:
-    """节点里 ``yield`` / ``await`` / 顶层 ``async def`` → 中文错误消息。"""
+    """节点里 ``yield`` / ``await`` / ``async def`` → 中文错误消息。
+
+    **只看节点自己这一层**：节点里再定义一个生成器 / 协程函数是合法的
+    （``def gen(): yield 1`` + ``for x in gen()`` 完全正常），不能连坐。
+    真正会「静默成功但一行没跑」的只有**节点函数本身**变成生成器 / 协程的情况。
+    """
     try:
         tree = ast.parse(code or "")
     except (SyntaxError, ValueError):
         return None  # 语法错误由后面的 compile 统一报
-    for item in ast.walk(tree):
+    stack = list(tree.body)
+    while stack:
+        item = stack.pop()
         if isinstance(item, (ast.Yield, ast.YieldFrom)):
             return "节点里不能用 yield / yield from（节点是普通函数，不是生成器）"
         if isinstance(item, ast.Await):
             return "节点里不能用 await（节点是普通函数，不是协程）"
         if isinstance(item, ast.AsyncFunctionDef):
             return "节点里不能用 async def（节点是普通函数，不是协程）"
+        if isinstance(item, (ast.FunctionDef, ast.Lambda, ast.ClassDef)):
+            continue  # 嵌套作用域不展开：它自己的 yield / await 归它自己
+        stack.extend(ast.iter_child_nodes(item))
     return None
 
 

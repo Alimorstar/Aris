@@ -1,7 +1,8 @@
 """任务内的图计算：可达性、祖先、顺序回落、控制台允许范围。
 
 存在的理由是 doc/14 v0.4 决策 24：**从控制台暴露的节点开始运行时，严禁回退到该节点更上级的节点**。
-执行器要判断「这次跳转允不允许」，靠的就是这里的 :func:`console_scope`。
+执行器要判断「这次跳转允不允许」，靠的就是这里的 :func:`upstream` / :func:`is_upstream`
+（**不是** :func:`console_scope` 的集合判定 —— 见那个函数的说明）。
 
 图的边 = 节点的 `next`（成功跳哪）+ `on_error`（失败跳哪）。两个都为空时，
 按列表顺序走下一个 enabled 节点 —— 那是「顺序」不是「边」，所以不在图里。
@@ -160,7 +161,7 @@ def order_index(task: Task) -> Dict[str, int]:
 def upstream(task: Task, node_id: str) -> Set[str]:
     """`node_id` 的「更上级」集合：能走到它、且声明顺序在它之前的节点。
 
-    见模块文档里「更上级怎么定义」。执行器拒绝跳转时用它生成报错信息。
+    见模块文档里「更上级怎么定义」。执行器拒绝跳转、生成报错信息都用它。
     """
     order = order_index(task)
     start = order.get(node_id)
@@ -170,13 +171,15 @@ def upstream(task: Task, node_id: str) -> Set[str]:
 
 
 def console_scope(task: Task, node_id: str) -> Set[str]:
-    """从控制台暴露的 `node_id` 开始运行时，**允许跳到**的节点集合（含自身）。
+    """从控制台暴露的 `node_id` 开始运行时，它的**子图**：自身 + 显式跳转可达的后代，
+    再减去它的「更上级」（见 :func:`upstream`）。
 
-    规则（doc/14 v0.4 决策 24）：
-      - 允许：`node_id` 及其下级（显式跳转可达的后代）；
-      - 拒绝：跳到 `node_id` 的「更上级」（见 :func:`upstream`）。
+    **这不是执行器的判据** —— 顺序回落（:func:`sequential_next`）能把执行流带到
+    这个集合之外的节点（比如声明在后面的孤立节点），从那里失败后 ``on_error``
+    到一个也不是上级的节点必须放行。执行器判定用的是
+    :func:`is_upstream`（只禁「退到真上级」）。
 
-    跳到集合之外的节点 → 执行器抛 `JumpRejected` 并记日志。
+    这个函数留着做**展示 / 诊断**（「从控制台跑这个节点会涉及哪一片」）。
     """
     allowed = descendants(task, node_id)
     allowed -= upstream(task, node_id)
@@ -184,5 +187,8 @@ def console_scope(task: Task, node_id: str) -> Set[str]:
 
 
 def is_upstream(task: Task, node_id: str, target: str) -> bool:
-    """`target` 是不是 `node_id` 的更上级（只用于报错措辞）。"""
+    """`target` 是不是 `node_id` 的更上级。
+
+    **执行器的判据**：控制台运行 + 失败后回退（`on_error`）时，只有这一条会拒。
+    """
     return target in upstream(task, node_id)

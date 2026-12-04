@@ -1,0 +1,116 @@
+"""阶段 2 的续篇：**控制台回退判据** + **节点语法预检的作用域**。
+
+单独一个文件是因为 `test_stage2.py` 已经过了 40 KB 警告档（doc/16 1.1）——
+新用例写在这里，别再往那个文件里堆。
+
+覆盖两件事：
+
+1. 控制台运行的 `on_error` 只禁「退到起始节点的**真上级**」，不是「目标在子图外」。
+   顺序回落能把执行流带到子图外的节点，从那里失败后跳到另一个也不是上级的节点必须放行。
+2. 节点语法预检只看**节点自己这一层**：节点里再定义生成器 / 协程函数是合法的。
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from helpers import chain, msgs, node, run, task
+
+from aris2.core.executor import STATUS_OK, STATUS_FAIL, TASK_FAILED
+from aris2.core.namespace import check_node_syntax
+
+
+class ConsoleJumpScopeTest(unittest.TestCase):
+    """控制台运行 + 失败后回退：判据是 `graph.upstream`，不是「在不在子图里」。"""
+
+    def test_error_jump_after_sequential_fallback_allowed(self):
+        """顺序回落到起始节点子图之外的节点后，从它 on_error 到另一个非上级节点必须放行。
+
+        节点1（expose、无边）跑完按顺序回落到节点2；节点2 失败后 on_error 到节点0，
+        而节点0 走不到节点1 —— 它不是「更上级」，不能拒。
+        """
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", name="节点0"),            # 孤立
+            node("n1", "log.info('1')", expose=True, name="节点1"),  # 无边
+            node("n2", "fail('炸了')", on_error="n0", name="节点2"),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
+        self.assertFalse(any("拒绝跳转" in m for m in msgs(bus, "error")))
+        self.assertIn("0", msgs(bus))                       # 补救节点真的跑了
+        self.assertEqual(result.tasks[0].nodes[-1].node_id, "n0")
+
+    def test_rejection_message_names_console_start_node(self):
+        """报错文案要说清「控制台是从哪个节点开始的」，不能把 from_node 当主语。"""
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", next="n1", name="节点0"),
+            node("n1", "log.info('1')", next="n2", expose=True, name="节点1"),
+            node("n2", "fail('炸了')", on_error="n0", name="节点2"),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
+        rejected = [m for m in msgs(bus, "error") if "拒绝跳转" in m]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("节点 节点1", rejected[0])             # 起始节点是主语
+        self.assertIn("节点0", rejected[0])
+        self.assertNotIn("回退到 节点2 的上级", rejected[0])
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+
+    def test_genuine_rollback_still_rejected(self):
+        """真上级（能走到起始节点、声明在前）仍然拒 —— 放开的是误判，不是防线。"""
+        c = chain([task("t1", [
+            node("n0", "log.info('0')", next="n1", name="节点0"),
+            node("n1", "log.info('1')", next="n2", expose=True, name="节点1"),
+            node("n2", "fail('炸了')", on_error="n0", name="节点2"),
+        ])])
+        result, _, bus, _, _ = run(c, start_node="n1")
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+        self.assertNotIn("0", msgs(bus))
+
+
+class NestedScopeSyntaxTest(unittest.TestCase):
+    """`check_node_syntax` 的 yield / await / async def 只看节点自己这一层。"""
+
+    def test_nested_generator_in_node_allowed(self):
+        self.assertIsNone(check_node_syntax(
+            "def gen():\n    yield 1\ntotal = sum(gen())", "甲"))
+        c = chain([task("t1", [node("n1",
+            "def gen():\n    yield 1\n    yield 2\n"
+            "log.info(str(sum(gen())))")])])
+        result, _, bus, _, _ = run(c)
+        self.assertEqual(result.tasks[0].nodes[0].status, STATUS_OK)
+        self.assertIn("3", msgs(bus))
+
+    def test_nested_async_def_in_node_allowed(self):
+        """节点里**再套一层**定义的协程函数不归节点管。
+
+        （节点顶层写 ``async def`` 仍然拒 —— 「把节点当协程」的典型误用。）
+        """
+        self.assertIsNone(check_node_syntax(
+            "def outer():\n"
+            "    async def inner():\n"
+            "        return 1\n"
+            "    return inner", "甲"))
+        self.assertIsNotNone(check_node_syntax("async def f():\n    pass", "甲"))
+
+    def test_nested_await_only_rejected_at_node_level(self):
+        self.assertIsNone(check_node_syntax(
+            "def outer():\n"
+            "    async def inner():\n"
+            "        await foo()\n"
+            "    return inner", "甲"))
+        self.assertIsNotNone(check_node_syntax("await foo()", "甲"))
+
+    def test_toplevel_yield_still_rejected(self):
+        """节点自己变成生成器 → 一行都不执行却记成功，必须仍然拒。"""
+        for src in ("yield 1", "x = (yield)", "yield from [1]"):
+            got = check_node_syntax(src, "甲")
+            self.assertIsNotNone(got, src)
+            self.assertIn("不能用 yield", got)
+
+    def test_yield_in_class_body_still_rejected(self):
+        """类体里的 yield 会让**类定义本身**坏掉，不能当「嵌套作用域」放过。"""
+        got = check_node_syntax("class A:\n    yield 1\n", "甲")
+        self.assertIsNotNone(got)
+
+
+if __name__ == "__main__":
+    unittest.main()
