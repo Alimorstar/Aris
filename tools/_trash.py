@@ -1,54 +1,26 @@
-"""把指定路径送进 Windows 回收站（SHFileOperationW）。
+"""把指定路径送进 Windows 回收站 —— `aris2.trash` 的命令行薄壳。
 
 用法：
-    runtime\\python.exe tools\\_trash.py <路径> [<路径> ...]
+    python tools\\_trash.py <路径> [<路径> ...]
+
+实现只有一份，在 `aris2/trash.py`（ctypes 调 `SHFileOperationW`，零第三方依赖）。
+这个脚本只负责把包内实现暴露成命令行，方便手工清理用。
 
 说明：
-  - 只用系统自带的 shell32，不依赖第三方包；
-  - 走回收站而不是永久删除；
-  - 找不到路径时返回非零退出码。
+  - 走回收站而不是永久删除（`Z:/Agent/AGENTS.md`）；
+  - 找不到路径时返回非零退出码；
+  - C: 盘回收站被 `NukeOnDelete=1` 禁用时，`SendToRecycleBin` 会静默变永久删除。
 """
 
 from __future__ import annotations
 
-import ctypes
 import sys
-from ctypes import wintypes
+from pathlib import Path
 
-FO_DELETE = 0x0003
-FOF_ALLOWUNDO = 0x0040
-FOF_NOCONFIRMATION = 0x0010
-FOF_NOERRORUI = 0x0400
-FOF_SILENT = 0x0004
+# 让脚本能 import 到仓库里的 aris2 包
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-
-class SHFILEOPSTRUCTW(ctypes.Structure):
-    _fields_ = [
-        ("hwnd", wintypes.HWND),
-        ("wFunc", wintypes.UINT),
-        ("pFrom", wintypes.LPCWSTR),
-        ("pTo", wintypes.LPCWSTR),
-        ("fFlags", ctypes.c_uint16),
-        ("fAnyOperationsAborted", wintypes.BOOL),
-        ("hNameMappings", ctypes.c_void_p),
-        ("lpszProgressTitle", wintypes.LPCWSTR),
-    ]
-
-
-def send_to_trash(path: str) -> int:
-    buf = ctypes.create_unicode_buffer(path + "\0\0")
-    op = SHFILEOPSTRUCTW()
-    op.hwnd = None
-    op.wFunc = FO_DELETE
-    op.pFrom = ctypes.cast(buf, wintypes.LPCWSTR)
-    op.pTo = None
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
-    op.fAnyOperationsAborted = False
-    op.hNameMappings = None
-    op.lpszProgressTitle = None
-    shell32 = ctypes.windll.shell32
-    shell32.SHFileOperationW.restype = ctypes.c_int
-    return shell32.SHFileOperationW(ctypes.byref(op))
+from aris2.trash import send_to_trash  # noqa: E402
 
 
 def main() -> int:
