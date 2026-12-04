@@ -1,0 +1,39 @@
+# ---- 运行产物 ----
+data/logs/
+data/screenshots/
+data/timing/
+data/tasks/_history/
+.temp/
+
+# ---- 密钥 / 个人配置（绝不入库）----
+data/config.json
+
+# ---- 打包输出 ----
+output/
+build/
+dist/
+*.spec.bak
+
+# ---- 备份 / 迁移临时物 ----
+backup/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 独立运行时（体积大，不入库）----
+runtime/
+
+# ---- 前端构建产物（若前端落地）----
+node_modules/
+web/dist/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
