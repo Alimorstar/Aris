@@ -23,6 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from ..ipc.proto import parse_port
+
 KIND_DAEMON = "daemon"
 KIND_CLI = "cli"
 KIND_MCP = "mcp"
@@ -140,9 +142,10 @@ def parse_argv(argv: List[str]) -> Intent:
             if i + 1 >= len(argv):
                 raise UsageError("%s 需要一个值" % token)
             value = argv[i + 1]
-            if not value.isdigit():
-                raise UsageError("%s 的值应该是端口号，实际是 %r" % (token, value))
-            flags[GLOBAL_OPTS[token]] = int(value)
+            port = parse_port(value)
+            if port is None:
+                raise UsageError("%s 需要 1~65535 的十进制端口号" % token)
+            flags[GLOBAL_OPTS[token]] = port
             i += 2
             continue
         rest.append(token)

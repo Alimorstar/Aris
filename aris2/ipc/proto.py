@@ -92,6 +92,17 @@ def write_port_files(port: int, warn: Optional[Any] = None) -> int:
     return ok
 
 
+def parse_port(text: str) -> Optional[int]:
+    """解析十进制 TCP 端口，损坏或越界时返回 None。"""
+    if not text.isdecimal():
+        return None
+    try:
+        port = int(text)
+    except ValueError:  # Python 限制超长整数转换
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
 def read_port_files() -> List[int]:
     """读端口文件，返回去重后的候选端口（保持优先级顺序）。"""
     out: List[int] = []
@@ -100,10 +111,8 @@ def read_port_files() -> List[int]:
             text = path.read_text(encoding="utf-8").strip()
         except (OSError, ValueError):
             continue
-        if not text.isdigit():
-            continue
-        port = int(text)
-        if port not in out:
+        port = parse_port(text)
+        if port is not None and port not in out:
             out.append(port)
     return out
 

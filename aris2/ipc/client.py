@@ -40,7 +40,9 @@ _msg_ids = itertools.count(1)
 def candidate_ports(port: Optional[int] = None) -> List[int]:
     """这次要试的端口列表（按优先级）。"""
     if port is not None:
-        return [int(port)]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise BackendUnreachable("指定的端口必须是 1~65535 的整数")
+        return [port]
     out = proto.read_port_files()
     for p in range(IPC_PORT_FIRST, IPC_PORT_LAST + 1):
         if p not in out:
