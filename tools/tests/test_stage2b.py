@@ -70,9 +70,11 @@ class ChainApiTest(unittest.TestCase):
         self.assertIsNone(bridge.chains["chain-1"].next_run)
 
     def test_set_next_run_accepts_timestamp(self):
+        """Timestamp conversion uses the host's local timezone."""
         c = chain([task("t1", [node("n1", "chain.set_next_run(1893456000)")])])
         result, _, _, _, _ = run(c)
-        self.assertEqual(result.requested_next_run, "2030-01-01T08:00:00")
+        from aris2.models import ts_to_iso
+        self.assertEqual(result.requested_next_run, ts_to_iso(1893456000))
 
     def test_set_next_run_rejects_garbage(self):
         c = chain([task("t1", [node("n1", "chain.set_next_run('明天')")])])
