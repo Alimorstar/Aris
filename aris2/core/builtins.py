@@ -112,8 +112,10 @@ class ProcApi:
     —— doc/14 v0.3 决策 45。
     """
 
-    def __init__(self, stop_event: Optional[threading.Event] = None):
+    def __init__(self, stop_event: Optional[threading.Event] = None,
+                 ended: Optional[Callable[[str], bool]] = None):
         self._stop = stop_event or threading.Event()
+        self._ended = ended
 
     def launch(
         self,
@@ -121,11 +123,13 @@ class ProcApi:
         args: Optional[list] = None,
         cwd: Optional[str] = None,
         detach: bool = True,
-    ) -> int:
+    ) -> Optional[int]:
         """启动一个程序，返回 pid。
 
         ``detach=True``（默认）让它脱离后端的控制台和进程组，后端退出它不受影响。
         """
+        if self._ended is not None and self._ended("proc.launch"):
+            return None
         argv = [str(path)] + [str(a) for a in (args or [])]
         flags = 0
         if detach:
@@ -176,6 +180,8 @@ class ProcApi:
 
     def kill(self, pid: int, tree: bool = True) -> bool:
         """杀进程。``tree=True`` 连子进程一起杀。返回是否成功。"""
+        if self._ended is not None and self._ended("proc.kill"):
+            return False
         argv = ["taskkill", "/PID", str(int(pid)), "/F"]
         if tree:
             argv.insert(2, "/T")
@@ -346,7 +352,7 @@ class RunContext:
             on_disabled=self.note_ended_call,
         )
         self.chain = GuardedChainApi(ChainApi(bridge, chain, state), self)
-        self.proc = ProcApi(stop_event)
+        self.proc = ProcApi(stop_event, self._ignore_after_end)
         #: 同任务里其他节点的函数：``{"节点名": 函数, ...}``。节点代码可以直接 ``节点二()``。
         #: 每次进入一个任务时由执行器重新绑定。
         self.nodes: Dict[str, Any] = {}
@@ -357,6 +363,12 @@ class RunContext:
         """运行结束。之后的 log / chain / var 调用全部变成 no-op。"""
         self.ended = True
         self.var.enabled = False
+
+    def _ignore_after_end(self, what: str) -> bool:
+        if self.ended:
+            self.note_ended_call(what)
+            return True
+        return False
 
     def note_ended_call(self, what: str) -> None:
         """运行结束后被调用的提示 —— **整个运行只记一条** warn，不刷屏。"""
@@ -428,8 +440,10 @@ class RunContext:
 
     # ------------------------------------------------------------------ 产物
 
-    def save_image(self, data: Any, name: Optional[str] = None, fmt: str = "png") -> str:
-        """保存图片到 ``data/artifacts/<链id>/``，返回路径。"""
+    def save_image(self, data: Any, name: Optional[str] = None, fmt: str = "png") -> Optional[str]:
+        """保存图片并返回路径，运行结束后返回 None。"""
+        if self._ignore_after_end("save_image"):
+            return None
         base = self._artifacts_dir or Path("artifacts")
         return save_image(data, name=name, fmt=fmt, out_dir=base / self.chain_id)
 
@@ -440,6 +454,8 @@ class RunContext:
 
         走事件推送，CLI ``logs --follow`` 和前端都能收到。
         """
+        if self._ignore_after_end("report"):
+            return
         if self._emit_event is None:
             self.log.info("[report] %s %s" % (state, detail))
             return

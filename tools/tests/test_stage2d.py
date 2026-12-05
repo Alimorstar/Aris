@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import tempfile
 import threading
+from pathlib import Path
+from unittest import mock
 import unittest
 
 from aris2.core.executor import CHAIN_FAILED, CHAIN_OK, CHAIN_STOPPED, STATUS_FAIL, STATUS_OK, STATUS_STOPPED, TASK_FAILED
@@ -12,6 +15,57 @@ from helpers import chain, msgs, node, run, set_stop_later, task
 
 
 # --------------------------------------------------------------------------- 命名空间
+
+
+class AbandonedSideEffectsTest(unittest.TestCase):
+    def test_abandoned_node_cannot_publish_or_write_after_run(self):
+        entered = threading.Event()
+        release = threading.Event()
+        done = threading.Event()
+        stop = threading.Event()
+        from helpers import FakeBridge
+        from aris2.core.executor import ChainRunner
+        from aris2.logbus import LogBus
+
+        c = chain([task('t1', [node('n1', """
+entered.set()
+try:
+    if release.wait(5):
+        report('late')
+        save_image(b'late')
+        proc.launch('unused.exe')
+        proc.kill(123)
+finally:
+    done_event.set()
+""")])])
+        bus = LogBus(level='debug')
+        events = []
+        results = []
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch('aris2.core.builtins.subprocess.Popen') as launch, \
+                mock.patch('aris2.core.builtins.subprocess.run') as kill:
+            runner = ChainRunner(chain=c, bridge=FakeBridge(), logbus=bus, run_id='test',
+                                 stop_event=stop, node_grace=0, artifacts_dir=Path(root),
+                                 emit_event=lambda _, data: events.append(data['state']))
+            runner._ns.update(entered=entered, release=release, done_event=done)
+            worker = threading.Thread(target=lambda: results.append(runner.run()))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                stop.set()
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(results[0].status, CHAIN_STOPPED)
+                self.assertFalse(done.is_set())
+            finally:
+                release.set()
+                worker.join(5)
+            self.assertTrue(done.wait(2))
+            self.assertNotIn('late', events)
+            self.assertEqual(list(Path(root).iterdir()), [])
+            launch.assert_not_called()
+            kill.assert_not_called()
+            self.assertEqual(sum('运行已结束' in msg for msg in msgs(bus, 'warn')), 1)
 
 
 class StopTest(unittest.TestCase):
