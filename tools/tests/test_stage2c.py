@@ -16,7 +16,13 @@ import unittest
 
 from helpers import chain, msgs, node, run, task
 
-from aris2.core.executor import STATUS_OK, STATUS_FAIL, TASK_FAILED
+from aris2.core.executor import (
+    STATUS_FAIL,
+    STATUS_OK,
+    CHAIN_OK,
+    TASK_FAILED,
+    TASK_OK,
+)
 from aris2.core.namespace import check_node_syntax
 
 
@@ -110,6 +116,61 @@ class NestedScopeSyntaxTest(unittest.TestCase):
         """类体里的 yield 会让**类定义本身**坏掉，不能当「嵌套作用域」放过。"""
         got = check_node_syntax("class A:\n    yield 1\n", "甲")
         self.assertIsNotNone(got)
+
+
+class RemediationCountsAsSuccessTest(unittest.TestCase):
+    """普通失败被 `on_error` 补救成功后，**任务算成功**（doc/15 §3.1）。
+
+    理由：`on_error` 的意义就是「这一次不用整任务重跑」。若仍判失败，
+    会触发 `task.retry` 把整个任务重跑一遍，补救白做。
+    节点级仍保留 `fail` 状态，失败痕迹不会丢。
+    """
+
+    def test_recovery_makes_task_ok(self):
+        c = chain([task("t1", [
+            node("n1", "fail('这一步没成')", on_error="n2"),
+            node("n2", "log.info('补救成功')"),
+        ])])
+        result, _, bus, _, _ = run(c)
+        self.assertEqual([(n.node_id, n.status) for t in result.tasks for n in t.nodes],
+                         [("n1", STATUS_FAIL), ("n2", STATUS_OK)])
+        self.assertIn("补救成功", msgs(bus))
+        self.assertEqual(result.tasks[0].status, TASK_OK)
+        self.assertEqual(result.status, CHAIN_OK)
+        # 失败痕迹仍在任务结果的 error/节点状态里
+        self.assertEqual([n.status for n in result.tasks[0].nodes if n.status == STATUS_FAIL],
+                         [STATUS_FAIL])
+
+    def test_recovery_does_not_trigger_task_retry(self):
+        """补救成功 → 不触发 task.retry；重试一次 n1 会多跑一遍。"""
+        c = chain([task("t1", [
+            node("n1", "log.info('A跑了')\nfail('没成')", on_error="n2"),
+            node("n2", "log.info('补救')"),
+        ], retry=2)])
+        result, _, bus, _, _ = run(c)
+        ran = [m for m in msgs(bus) if m == "A跑了"]
+        self.assertEqual(len(ran), 1)
+        self.assertEqual(result.tasks[0].status, TASK_OK)
+        self.assertEqual(result.tasks[0].attempts, 1)
+
+    def test_failure_after_recovery_still_fails_task(self):
+        """补救路径上又失败且没有 on_error → 任务照样失败。"""
+        c = chain([task("t1", [
+            node("n1", "fail('一')", on_error="n2"),
+            node("n2", "fail('补救也不成')"),
+        ])])
+        result, _, _, _, _ = run(c)
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+
+    def test_on_error_to_missing_node_still_fails_task(self):
+        """on_error 指向不存在的节点 → 补救失效，按顺序回落且任务失败。"""
+        c = chain([task("t1", [
+            node("n1", "fail('一')", on_error="没有这个节点"),
+            node("n2", "log.info('二')"),
+        ])], validate=False)
+        result, _, bus, _, _ = run(c)
+        self.assertIn("跳转目标不存在", " ".join(msgs(bus, "error")))
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
 
 
 if __name__ == "__main__":

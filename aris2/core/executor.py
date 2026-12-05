@@ -10,8 +10,9 @@
         next 为空      → 列表里下一个 enabled 节点
         没有下一个      → 任务结束
     普通失败（fail() / 未捕获异常 / on_fail="next"）:
-        on_error 有值  → 跳 on_error
-        否则           → 列表里下一个 enabled 节点（按顺序试）
+        on_error 有值  → 跳 on_error；**补救路径走完，任务不算失败**
+        on_error 指向不存在的节点 → 按顺序回落，且**任务算失败**（补救失效）
+        否则           → 列表里下一个 enabled 节点（按顺序试），**任务算失败**
     完全失败（abort() / on_fail="task"）:
         立即结束任务，跳到下一个任务
 
@@ -598,15 +599,21 @@ class ChainRunner:
             elif outcome.status == STATUS_STOPPED:
                 return (TASK_STOPPED, "", outcomes)
             else:
-                had_normal_fail = True
                 nxt = node.on_error
                 is_error_jump = True
+                # 配了 on_error 就是「补救」：补救路径走完，任务不算失败
+                # （doc/15 §3.1「没有下一个 → 任务失败」，反过来说有下一个就不算）。
+                if not nxt:
+                    had_normal_fail = True
 
             if nxt:
                 target = self._check_jump(task, node, nxt, console_start, is_error_jump)
                 if target is _REJECTED:
                     return (TASK_FAILED, "跳转被拒绝", outcomes)
                 if target is None:
+                    if is_error_jump:
+                        # on_error 指向不存在的节点 —— 补救失效，按失败处理
+                        had_normal_fail = True
                     cur = graph.sequential_next(task, node.id, attempted)
                     continue
                 cur = target
@@ -615,7 +622,7 @@ class ChainRunner:
             cur = graph.sequential_next(task, node.id, attempted)
 
         if had_normal_fail:
-            return (TASK_FAILED, "有节点普通失败", outcomes)
+            return (TASK_FAILED, "有节点普通失败，且没有可用的 on_error 补救", outcomes)
         return (TASK_OK, "", outcomes)
 
     def _check_jump(self, task: Task, from_node: Node, target: str,

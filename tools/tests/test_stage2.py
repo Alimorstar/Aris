@@ -253,6 +253,7 @@ class FlowTest(unittest.TestCase):
         self.assertIn("三", msgs(bus))
 
     def test_on_error_jump(self):
+        """on_error 补救成功 → 任务算成功（doc/15 §3.1，v1.0 语义变更）。"""
         c = chain([task("t1", [
             node("n1", "raise RuntimeError('炸')", on_error="n3"),
             node("n2", "log.info('不该')"),
@@ -260,7 +261,7 @@ class FlowTest(unittest.TestCase):
         ])])
         result, _, bus, _, _ = run(c)
         self.assertEqual([m for m in msgs(bus) if m in ("不该", "补救")], ["补救"])
-        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+        self.assertEqual(result.tasks[0].status, TASK_OK)
 
     def test_normal_fail_falls_through_in_order(self):
         c = chain([task("t1", [
