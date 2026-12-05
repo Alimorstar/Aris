@@ -11,7 +11,8 @@
 
 ### 0. 一句话任务
 
-审查 `Z:/Desktop/Aris2`（Git 仓库，`main` 分支，基线提交 `7849fb9`），找出真实缺陷，
+审查当前目录下的 Git 仓库（`main` 分支；基线 = 你开始审查时的 `HEAD`，
+用 `git log -1` 自己记下来，报告里写上），找出真实缺陷，
 按下面的规矩修复并提交，最后交一份分级报告。**不要重构架构，不要改已定的设计。**
 
 ### 1. 交付物
@@ -19,6 +20,16 @@
 1. 修好的代码（每个逻辑改动一个提交，中文提交信息）。
 2. 一份报告，写到 `.temp/review-<日期>.md`，同时在对话里给摘要。报告格式见第 10 节。
 3. 报告里必须有一节「待拍板」—— 需要产品决策的事写在这里，**不要自己拍**。
+
+### 2. 运行环境（先看这段，能省你两小时）
+
+- **必须 Windows**。代码用了 `ctypes.windll`、`winreg`、命名互斥量、托盘消息循环；
+  在 Linux / macOS 上跑不起来，不要试图「兼容一下」，那属于改架构。
+  如果你只有 Linux 环境：只做静态审查 + 读测试，报告里注明「未实跑」。
+- **只要 Python 3.12+，零第三方依赖**。不需要 `pip install` 任何东西。
+- 仓库里**不含任何密钥**。`data/config.json`（可能有 SMTP 授权码）、`data/logs/`、
+  `.temp/`、`output/` 都在 `.gitignore` 里，属于运行产物 —— 用 `git clone` 或只复制
+  已跟踪文件，**不要整目录拷过去**。
 
 ### 2. 项目是什么（先读这三份，别猜）
 
@@ -47,11 +58,12 @@
   两个都为空时按**声明顺序**走下一个 enabled 节点（那是「顺序」，不是「边」）。
 - 运行形态：daemon 常驻（托盘 + 调度 + 执行 + 本地接口），CLI / MCP 是瘦客户端，前端（Tauri）未做。
 
-### 4. 环境与命令（直接复制）
+### 4. 命令（在仓库根目录执行）
 
 ```powershell
-Set-Location Z:\Desktop\Aris2
-$py = "C:\Users\idtyka\.workbuddy\binaries\python\versions\3.13.12\python.exe"
+# 仓库根目录：你 clone 到哪就是哪，下面都用相对路径
+$py = "python"      # 3.12+ 即可；不行就试 "py -3" 或你环境里的 python.exe
+
 & $py tools\run_tests.py                # 全量（当前基线 534 通过）
 & $py tools\run_tests.py stage2         # 按阶段：stage1 / stage1b / stage2 / stage2b /
                                         #         stage2c / stage3 / stage4 / stage5 / stage5b
@@ -59,8 +71,7 @@ $py = "C:\Users\idtyka\.workbuddy\binaries\python\versions\3.13.12\python.exe"
 & $py tools\size_check.py --all         # 文件大小三档
 ```
 
-- 如果上面那个 `python.exe` 不存在，用系统 `python`（3.12+ 即可，**零第三方依赖**）。
-- 验证脚本一律写 `Z:/Desktop/Aris2/.temp/`（已 gitignore），**不要写进仓库其他位置**。
+- 验证脚本一律写 `.temp/`（已 gitignore），**不要写进仓库其他位置**。
 - 提交钩子已启用（`core.hooksPath .githooks`）：会跑大小检查（阻断）和文档自检（提醒）。
   **不许用 `--no-verify` 绕过。**
 
