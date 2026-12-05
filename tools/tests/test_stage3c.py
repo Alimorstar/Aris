@@ -6,6 +6,7 @@ import json
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from aris2 import config as cfgmod
 from aris2.core.runtime import _FileSink
@@ -17,10 +18,22 @@ from aris2.store import ChainStore
 from helpers import chain, node, task
 from test_stage3 import RuntimeCase
 
+class CacheRefreshRaceTest(RuntimeCase):
+    def test_reload_does_not_publish_snapshot_when_disk_changes_during_load(self):
+        saved = self.put(chain([], id='c1', name='old'))
+        load = self.rt.store.load_all
 
-# --------------------------------------------------------------------------- 夹具
+        def edit_after_read():
+            snapshot = load()
+            if saved.name == 'old':
+                saved.name = 'new content with different size'
+                self.rt.store.save(saved)
+            return snapshot
 
-from test_stage3 import RuntimeCase
+        with mock.patch.object(self.rt.store, 'load_all', side_effect=edit_after_read):
+            self.assertTrue(self.rt.refresh_chains(force=True))
+        self.assertEqual(self.rt.iter_chains()[0].name, saved.name)
+
 
 class CloneAsTempTest(RuntimeCase):
 

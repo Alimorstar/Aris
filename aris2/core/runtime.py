@@ -173,12 +173,14 @@ class Runtime:
             self.logbus.set_sink(_FileSink(cfgmod.logs_dir(), self.logbus))
 
         self._lock = threading.RLock()
+        # 串行化链文件操作与缓存提交，运行状态不必等磁盘 IO。
+        self._chain_io_lock = threading.RLock()
         self._chains: Dict[str, Chain] = {}
         self._runs: Dict[str, RunHandle] = {}
         self._progress: Dict[str, dict] = {}
         self._history: Deque[dict] = deque(maxlen=HISTORY_KEEP)
         self._subs: List[Subscriber] = []
-        self._sig: Optional[tuple] = None
+        self._sig: Optional[tuple] = ()
         self._stop = threading.Event()
         self._shutdown = threading.Event()
         self._started_at = 0.0
@@ -234,14 +236,20 @@ class Runtime:
 
     def refresh_chains(self, force: bool = False) -> bool:
         """目录变了就重新加载。返回有没有重新加载。"""
-        sig = self.store.scan_signature()
-        with self._lock:
-            if not force and sig == self._sig:
-                return False
-        chains, errors = self.store.load_all()
-        with self._lock:
-            self._chains = chains
-            self._sig = sig
+        with self._chain_io_lock:
+            for _ in range(2):
+                sig = self.store.scan_signature()
+                with self._lock:
+                    if not force and sig == self._sig:
+                        return False
+                chains, errors = self.store.load_all()
+                if self.store.scan_signature() == sig:
+                    with self._lock:
+                        self._chains = chains
+                        self._sig = sig
+                    break
+            else:
+                return False  # 外部编辑仍在进行，下次轮询再试
         for err in errors:
             self.logbus.error(err)
         self.logbus.info("链列表已刷新：%d 条" % len(chains))
@@ -264,18 +272,25 @@ class Runtime:
         失败（校验不过 / 写不进去）时缓存原封不动 —— 内存和磁盘必须一致，
         否则目录指纹没变、``refresh_chains`` 永远不会重载，坏链会一直留在内存里。
         """
-        self.store.save(chain)
-        with self._lock:
-            self._chains[chain.id] = chain.snapshot()
-            self._sig = self.store.scan_signature()
+        with self._chain_io_lock:
+            before = self.store.scan_signature()
+            path = self.store.save(chain)
+            after = self.store.scan_signature()
+            with self._lock:
+                self._chains[chain.id] = chain.snapshot()
+                # 仅当写入前目录已同步、其他文件未变，才沿用快速路径。
+                unchanged = tuple(item for item in before if item[0] != path.name) == tuple(
+                    item for item in after if item[0] != path.name)
+                self._sig = after if self._sig == before and unchanged else None
 
     def delete_chain(self, chain_id: str) -> bool:
-        ok = self.store.delete(chain_id)
-        if ok:
-            with self._lock:
-                self._chains.pop(chain_id, None)
-                self._sig = self.store.scan_signature()
-        return ok
+        with self._chain_io_lock:
+            ok = self.store.delete(chain_id)
+            if ok:
+                with self._lock:
+                    self._chains.pop(chain_id, None)
+                    self._sig = None
+            return ok
 
     def get_chain(self, chain_id: str) -> Optional[Chain]:
         """取一条链的**快照**（深拷贝）。
