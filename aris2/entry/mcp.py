@@ -207,8 +207,8 @@ class McpServer:
         method = msg.get("method")
         msg_id = msg.get("id")
 
-        # 通知（没有 id）不回响应
-        if msg_id is None:
+        # 只有 id 字段缺失才是通知；JSON-RPC 允许 null 作为请求 id。
+        if "id" not in msg:
             return None
 
         if not isinstance(method, str):

@@ -194,5 +194,20 @@ class AutostartCommandTest(unittest.TestCase):
         self.assertIn("--no-elevate", climod._autostart_command())
 
 
+class McpRequestIdRegressionTest(unittest.TestCase):
+    def test_null_request_id_gets_a_response(self):
+        """JSON-RPC permits null as an id; only a missing id denotes a notification."""
+        import io
+        import json
+        from aris2.entry.mcp import McpServer
+
+        payload = json.dumps({"jsonrpc": "2.0", "id": None, "method": "ping"}) + chr(10)
+        out = io.StringIO()
+        server = McpServer(stdin=io.StringIO(payload), stdout=out, stderr=io.StringIO())
+        self.assertEqual(server.serve_forever(), 0)
+        got = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        self.assertEqual(got, [{"jsonrpc": "2.0", "id": None, "result": {}}])
+
+
 if __name__ == "__main__":
     unittest.main()
