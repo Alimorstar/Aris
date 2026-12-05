@@ -237,13 +237,17 @@ class IpcServer:
                 conn, _addr = listener.accept()
             except OSError:
                 break
-            box = _Outbox(proto.Channel(conn), on_drop=self._note_drop,
-                          queue_size=self._queue_size)
+            chan = proto.Channel(conn)
             with self._clients_lock:
-                self._clients.append(box)
-            threading.Thread(
-                target=self._serve, args=(box,), name="aris-ipc-client", daemon=True
-            ).start()
+                if not self._stop.is_set():
+                    box = _Outbox(chan, on_drop=self._note_drop, queue_size=self._queue_size)
+                    self._clients.append(box)
+                    threading.Thread(
+                        target=self._serve, args=(box,), name="aris-ipc-client", daemon=True
+                    ).start()
+                    continue
+            chan.close()
+            break
 
     def _drop(self, box: _Outbox) -> None:
         box.close(timeout=1.0)

@@ -6,7 +6,29 @@ from unittest import mock
 
 from aris2.core.runtime import Runtime
 from aris2.errors import CommandError
+from aris2.ipc import server as server_module
 from aris2.ipc.server import IpcServer
+
+
+class AcceptShutdownTest(unittest.TestCase):
+    def test_connection_accepted_during_stop_is_closed_without_registration(self):
+        server = IpcServer(mock.Mock(), write_ports=False)
+        conn = mock.Mock()
+        listener = mock.Mock()
+        server._listener = listener
+
+        def accept():
+            server.stop()
+            return conn, None
+
+        listener.accept.side_effect = accept
+        with mock.patch.object(server_module, '_Outbox') as outbox, \
+                mock.patch.object(server_module.threading, 'Thread') as thread:
+            server._accept_loop()
+        self.assertEqual(server._clients, [])
+        conn.close.assert_called_once_with()
+        outbox.assert_not_called()
+        thread.assert_not_called()
 
 
 class CommandArgumentsTest(unittest.TestCase):
