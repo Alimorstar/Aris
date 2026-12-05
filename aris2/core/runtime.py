@@ -363,6 +363,15 @@ class Runtime:
         chain = self._resolve_chain(key)
         snapshot = chain.snapshot()
 
+        # 保留受理中的占位，避免两个请求都在正式登记到 _runs 前通过并发检查。
+        reservation = RunHandle(
+            chain_id=chain.id,
+            chain_name=chain.label,
+            run_id=new_id(),
+            trigger=trigger,
+            started=time.time(),
+            stop_event=threading.Event(),
+        )
         with self._lock:
             if chain.id in self._runs:
                 raise CommandError(
@@ -374,7 +383,28 @@ class Runtime:
                     "too_many_running",
                     "同时最多跑 %d 条链，现在已经有 %d 条在跑" % (limit, len(self._runs)),
                 )
+            # 先占位与计入 max_parallel，检查参数时不释放并发配额。
+            self._runs[chain.id] = reservation
 
+        try:
+            return self._start_reserved_run(
+                snapshot, reservation, start_task, start_node
+            )
+        except BaseException:
+            with self._lock:
+                if self._runs.get(chain.id) is reservation:
+                    self._runs.pop(chain.id, None)
+                    self._progress.pop(chain.id, None)
+            raise
+
+    def _start_reserved_run(
+        self,
+        snapshot: Chain,
+        reservation: RunHandle,
+        start_task: Optional[str],
+        start_node: Optional[str],
+    ) -> dict:
+        """校验运行参数并用已预留的并发名额启动运行线程。"""
         # 受理阶段校验：链存在、任务/节点存在、节点已暴露。
         # ``plan_tasks`` 里 ``chain.find_task`` 抛的是 TaskNotFound / ValidationError，
         # 不是 CommandError —— 不接住的话会一路冒到 IPC 层被兜成 ``internal``
@@ -386,16 +416,9 @@ class Runtime:
         except (TaskNotFound, NodeNotFound, ValidationError) as exc:
             raise CommandError("bad_start", str(exc)) from exc
 
-        run_id = new_id()
-        stop_event = threading.Event()
-        handle = RunHandle(
-            chain_id=chain.id,
-            chain_name=chain.label,
-            run_id=run_id,
-            trigger=trigger,
-            started=time.time(),
-            stop_event=stop_event,
-        )
+        run_id = reservation.run_id
+        stop_event = reservation.stop_event
+        handle = reservation
         thread = threading.Thread(
             target=self._run_thread,
             args=(snapshot, handle, start_task, start_node),
@@ -403,8 +426,6 @@ class Runtime:
             daemon=True,
         )
         handle.thread = thread
-        with self._lock:
-            self._runs[chain.id] = handle
         self.emit_event("run", dict(handle.to_dict(), state="started"))
         thread.start()
         return handle.to_dict()
