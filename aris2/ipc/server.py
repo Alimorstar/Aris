@@ -141,8 +141,10 @@ class IpcServer:
         handshake_timeout: float = HANDSHAKE_TIMEOUT,
         event_queue_size: int = EVENT_QUEUE_SIZE,
     ):
+        if host != IPC_HOST:
+            raise IpcError("本地接口只能监听 %s" % IPC_HOST)
         self._rt = runtime
-        self._host = host
+        self._host = IPC_HOST
         self._first = int(port_first)
         self._last = int(port_last)
         self._write_ports = write_ports

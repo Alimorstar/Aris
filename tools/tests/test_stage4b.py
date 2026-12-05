@@ -5,9 +5,16 @@ from types import SimpleNamespace
 from unittest import mock
 
 from aris2.core.runtime import Runtime
-from aris2.errors import CommandError
+from aris2.errors import CommandError, IpcError
 from aris2.ipc import server as server_module
 from aris2.ipc.server import IpcServer
+
+
+class LoopbackOnlyTest(unittest.TestCase):
+    def test_server_rejects_non_loopback_listener_addresses(self):
+        for host in ('0.0.0.0', 'localhost', '192.0.2.10'):
+            with self.subTest(host=host), self.assertRaisesRegex(IpcError, '127[.]0[.]0[.]1'):
+                IpcServer(mock.Mock(), host=host, write_ports=False)
 
 
 class AcceptShutdownTest(unittest.TestCase):
