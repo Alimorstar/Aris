@@ -20,12 +20,13 @@ import hashlib
 import sys
 import time
 from ctypes import wintypes
-from typing import Any, Dict, Optional, TextIO
+from typing import Any, Dict, Optional, TextIO, Tuple
 
 from .. import config as cfgmod
 from ..core.runtime import Runtime
 from ..ipc.server import IpcServer
 from ..version import MUTEX_BASE
+from . import elevate as elevatemod
 from . import tray as traymod
 
 _ERROR_ALREADY_EXISTS = 183
@@ -91,6 +92,40 @@ def _hide_console() -> None:
         pass
 
 
+def _load_config_for_elevation() -> Any:
+    """只为了读 `general.elevate` 而加载配置。
+
+    配置坏了不要在这里拦 —— 提权与否按默认走，真正的配置错误留给
+    :class:`Runtime` 去报（那里的报错才有上下文）。
+    """
+    try:
+        return cfgmod.Config.load()
+    except (cfgmod.ConfigError, OSError):
+        return cfgmod.Config()
+
+
+def _maybe_elevate(flags: Dict[str, Any], out: TextIO, err: TextIO) -> Tuple[bool, str]:
+    """启动时检查管理员权限，没有就用 UAC 重新拉起自己。
+
+    返回 `(是否已拉起子进程、父进程该退出, 说明)`。
+    说明非空表示「这次没提权」或「提权失败」，调用方把它记进日志。
+    """
+    need, reason = elevatemod.should_elevate(flags, _load_config_for_elevation())
+    if not need:
+        return False, reason
+
+    code = elevatemod.relaunch_as_admin(elevatemod.relaunch_argv(flags))
+    if elevatemod.launched(code):
+        out.write("已用管理员权限重新启动（UAC 已确认），当前进程退出。\n")
+        out.flush()
+        return True, ""
+
+    note = "提权失败：%s（返回 %d）" % (elevatemod.describe(code), code)
+    err.write(note + "，继续以普通权限运行。\n")
+    err.flush()
+    return False, note
+
+
 def main(flags: Optional[Dict[str, Any]] = None,
          out: Optional[TextIO] = None, err: Optional[TextIO] = None,
          lock: Optional[SingleInstance] = None) -> int:
@@ -102,6 +137,12 @@ def main(flags: Optional[Dict[str, Any]] = None,
     flags = flags or {}
     out = out or sys.stdout
     err = err or sys.stderr
+
+    # 提权要在抢锁**之前** —— 父进程不能持着互斥量去拉起子进程，
+    # 否则子进程一看锁被占，会以为「已经有实例在跑」然后自己退出。
+    relaunched, elevation_note = _maybe_elevate(flags, out, err)
+    if relaunched:
+        return 0
 
     if not flags.get("keep_console"):
         _hide_console()
@@ -124,6 +165,13 @@ def main(flags: Optional[Dict[str, Any]] = None,
     try:
         runtime = Runtime()
         runtime.start()
+
+        if not elevatemod.is_admin():
+            runtime.logbus.warn(
+                "当前不是管理员权限%s；需要管理员的节点（提权启动程序 / 操作提权进程）会失败。"
+                "要提权就去掉 --no-elevate（或把 general.elevate 改回 auto）后重启后端。"
+                % (("（%s）" % elevation_note) if elevation_note else "")
+            )
 
         server = IpcServer(runtime)
         port = server.start()

@@ -288,14 +288,20 @@ _VALUE_NAME = "Aris"
 
 
 def _autostart_command() -> str:
+    """自启动命令行。
+
+    **固定带 `--no-elevate`**：HKCU 的 Run 项由资源管理器在登录时拉起，
+    那一刻弹 UAC 没人点、还会卡住登录。真需要管理员的自启请改用任务计划
+    并勾「使用最高权限运行」。
+    """
     from .. import config as cfgmod
 
     if getattr(sys, "frozen", False):
-        return '"%s"' % sys.executable
+        return '"%s" --no-elevate' % sys.executable
     import os
 
     root = cfgmod.app_dir()
-    return '"%s" "%s"' % (sys.executable, os.path.join(str(root), "main.py"))
+    return '"%s" "%s" --no-elevate' % (sys.executable, os.path.join(str(root), "main.py"))
 
 
 def _autostart(intent: Intent, out: TextIO, err: TextIO) -> int:

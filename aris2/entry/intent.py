@@ -49,6 +49,17 @@ class Intent:
     flags: Dict[str, Any] = field(default_factory=dict)
 
 
+#: daemon 角色开关 → 要写的 flags 键（``None`` = 只表示「进 daemon 模式」）。
+#: **可以任意组合、顺序无关** —— 提权后重新拉起时要一次带上好几个。
+_DAEMON_FLAGS: Dict[str, Optional[str]] = {
+    "--daemon": None,
+    "--no-tray": "no_tray",
+    "--keep-console": "keep_console",
+    "--no-elevate": "no_elevate",
+    # 内部用：提权后拉起的子进程带这个，防止无限递归提权
+    "--elevated": "elevated",
+}
+
 #: 子命令 → (选项名→参数名, 开关名→参数名, 位置参数个数 | ``-1`` 表示「0 或 1 个」)
 #: 开关必须映射到**规范名**，否则 ``--follow`` 和 ``-f`` 会存成两个不同的键。
 COMMANDS: Dict[str, Tuple[Dict[str, str], Dict[str, str], Any]] = {
@@ -84,6 +95,7 @@ HELP_TEXT = """Aris 2.0 —— 任务链调度器
   Aris.exe --daemon             同上
   Aris.exe --no-tray            起后端但不建托盘图标（纯无界面）
   Aris.exe --keep-console       起后端但保留控制台窗口（调试用）
+  Aris.exe --no-elevate         起后端但不自动提权（自启就是这么用的）
   Aris.exe --mcp                MCP Server（stdio，给 AI 客户端用）
   Aris.exe <子命令> [参数]      CLI 客户端
 
@@ -147,21 +159,21 @@ def parse_argv(argv: List[str]) -> Intent:
             raise UsageError("--mcp 不接受其他参数：%s" % " ".join(rest[1:]))
         return Intent(kind=KIND_MCP, flags=flags)
 
-    if head == "--daemon":
-        if len(rest) > 1:
-            raise UsageError("--daemon 不接受其他参数：%s" % " ".join(rest[1:]))
-        return Intent(kind=KIND_DAEMON, flags=flags)
-
-    if head == "--no-tray":
-        flags["no_tray"] = True
-        if len(rest) > 1:
-            raise UsageError("--no-tray 不接受其他参数：%s" % " ".join(rest[1:]))
-        return Intent(kind=KIND_DAEMON, flags=flags)
-
-    if head == "--keep-console":
-        flags["keep_console"] = True
-        if len(rest) > 1:
-            raise UsageError("--keep-console 不接受其他参数：%s" % " ".join(rest[1:]))
+    # daemon 的角色开关可以任意组合、顺序无关（--no-tray --keep-console 之类）
+    if head in _DAEMON_FLAGS:
+        key = _DAEMON_FLAGS[head]
+        if key:
+            flags[key] = True
+        j = 1
+        while j < len(rest):
+            tok = rest[j]
+            if tok not in _DAEMON_FLAGS:
+                raise UsageError("daemon 模式只接受 %s，不认识：%s"
+                                 % (" / ".join(_DAEMON_FLAGS), tok))
+            key = _DAEMON_FLAGS[tok]
+            if key:
+                flags[key] = True
+            j += 1
         return Intent(kind=KIND_DAEMON, flags=flags)
 
     if head in ("--version", "-V"):

@@ -29,6 +29,8 @@ DEFAULTS: Dict[str, Any] = {
     "general": {
         # 同时最多跑几条链。同一条链永远不并发。
         "max_parallel": 2,
+        # 启动时要不要自动提权：auto = 不是管理员就用 UAC 重新拉起；never = 永不提权
+        "elevate": "auto",
     },
     "log": {
         # debug / info / warn / error
