@@ -36,7 +36,7 @@
 
 **实现**：
 
-- 检查脚本：`tools/size_check.py`（只依赖标准库，可单独运行）。
+- 检查脚本：`tools/size_check.py`（只依赖标准库，可单独运行）。大小检查和文档自检在输出重定向时统一使用 UTF-8。
 - 提交前钩子：`.githooks/pre-commit`，仓库内 `git config core.hooksPath .githooks` 启用一次即可。
 - **只检查本次暂存的文件**（`git diff --cached --name-only --diff-filter=ACMR`），
   不扫全仓库 —— 否则历史遗留的大文件会永远卡住每一次提交。
