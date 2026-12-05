@@ -12,7 +12,7 @@ from aris2 import config as cfgmod
 from aris2.core.chain_api import ChainApi
 from aris2.core.runtime import _FileSink
 from aris2.core.scheduler import Scheduler
-from aris2.errors import SchemaError, ValidationError
+from aris2.errors import ChainNotFound, SchemaError, ValidationError
 from aris2.logbus import LogBus, LogRecord
 from aris2.models import KIND_TEMP, MODE_DAILY, MODE_MANUAL, MODE_ONCE, Chain, Schedule
 from aris2.store import ChainStore
@@ -34,6 +34,19 @@ class CacheRefreshRaceTest(RuntimeCase):
         with mock.patch.object(self.rt.store, 'load_all', side_effect=edit_after_read):
             self.assertTrue(self.rt.refresh_chains(force=True))
         self.assertEqual(self.rt.iter_chains()[0].name, saved.name)
+
+
+class RemovedChainFinishTest(RuntimeCase):
+    def test_finish_does_not_restore_chain_removed_before_refresh(self):
+        saved = self.put(chain([], id='c1', name='demo',
+                              schedule=Schedule(mode='interval', every_hours=1)))
+        path = self.rt.store.path_for(saved.id)
+        # 用替身模拟外部删除，避免触碰真实回收站。
+        with mock.patch.object(self.rt.store, 'load', side_effect=ChainNotFound(saved.id)), \
+                mock.patch.object(self.rt.store, 'save', wraps=self.rt.store.save) as save:
+            Scheduler(self.rt).apply_after_run(saved.id, object())
+            save.assert_not_called()
+        self.assertTrue(path.is_file())
 
 
 class UpdateEnabledTest(RuntimeCase):

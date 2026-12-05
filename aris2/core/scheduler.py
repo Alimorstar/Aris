@@ -32,7 +32,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Any, Optional, Set
 
-from ..errors import CommandError
+from ..errors import ChainNotFound, CommandError
 from ..models import (
     MODE_DAILY,
     MODE_INTERVAL,
@@ -195,12 +195,14 @@ class Scheduler:
 
         节点调过 ``chain.set_next_run()`` 就尊重它（决策 33）；否则按 mode 算。
         """
-        chain = self._rt.get_chain(chain_id)
-        if chain is None:
-            return  # 已经被删了（临时链成功清除 / 节点自删）
-
         if getattr(result, "next_run_touched", False):
             return  # 节点显式指定了，不覆盖
+
+        try:
+            chain = self._rt.store.load(chain_id)
+        except ChainNotFound:
+            # 轮询尚未看到的手工删除也应保留，不用缓存重建文件。
+            return
 
         nxt = compute_next_run(
             chain.schedule,
