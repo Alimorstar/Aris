@@ -319,7 +319,9 @@ class IpcServer:
         chan = box.chan
         msg_id = msg.get("id")
         cmd = msg.get("cmd")
-        args = msg.get("args") or {}
+        args = msg.get("args")
+        if args is None:
+            args = {}
         if not isinstance(args, dict):
             chan.send(proto.response_err(msg_id, "bad_args", "args 应该是对象"))
             return cancel_sub

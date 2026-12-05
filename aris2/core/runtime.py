@@ -586,7 +586,10 @@ class Runtime:
         if entry is None:
             raise CommandError("unknown_command", "未知命令：%s" % cmd)
         method_name, allowed = entry
-        args = args or {}
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise CommandError("bad_args", "args 应该是对象")
         unknown = [k for k in args if k not in allowed]
         if unknown:
             raise CommandError(
@@ -595,7 +598,7 @@ class Runtime:
                 % (cmd, ", ".join(sorted(unknown)), ", ".join(allowed) or "无"),
             )
         for name in self._REQUIRED_ARGS.get(cmd, ()):
-            if name not in args:
+            if args.get(name) is None:
                 raise CommandError(
                     "bad_args",
                     "命令 %s 缺少必填参数：%s（可接受：%s）"
