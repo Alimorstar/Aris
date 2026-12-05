@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from aris2 import config as cfgmod
+from aris2.core.chain_api import ChainApi
 from aris2.core.runtime import _FileSink
 from aris2.core.scheduler import Scheduler
 from aris2.errors import SchemaError, ValidationError
@@ -33,6 +34,21 @@ class CacheRefreshRaceTest(RuntimeCase):
         with mock.patch.object(self.rt.store, 'load_all', side_effect=edit_after_read):
             self.assertTrue(self.rt.refresh_chains(force=True))
         self.assertEqual(self.rt.iter_chains()[0].name, saved.name)
+
+
+class UpdateEnabledTest(RuntimeCase):
+    def test_update_rejects_non_boolean_enabled_without_saving(self):
+        saved = self.put(chain([], id='c1', name='demo', enabled=False))
+        api = ChainApi(self.rt, saved, {})
+        for bad in ('false', 1, None):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, 'enabled'):
+                    api.update(enabled=bad)
+                self.assertFalse(self.rt.store.load('c1').enabled)
+                self.assertFalse(self.rt.get_chain('c1').enabled)
+        api.update(enabled=True)
+        self.assertTrue(self.rt.store.load('c1').enabled)
+        self.assertTrue(self.rt.get_chain('c1').enabled)
 
 
 class CloneAsTempTest(RuntimeCase):

@@ -120,7 +120,9 @@ class ChainApi:
         if "name" in fields:
             chain.name = str(fields["name"])
         if "enabled" in fields:
-            chain.enabled = bool(fields["enabled"])
+            if not isinstance(fields["enabled"], bool):
+                raise ValueError("chain.update(enabled=...) 应该是布尔值")
+            chain.enabled = fields["enabled"]
         if "next_run" in fields:
             value = fields["next_run"]
             chain.next_run = None if value is None else ts_to_iso(iso_to_ts(str(value)))
