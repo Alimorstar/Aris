@@ -616,6 +616,12 @@ class ChainRunner:
                         had_normal_fail = True
                     cur = graph.sequential_next(task, node.id, attempted)
                     continue
+                if is_error_jump:
+                    rescued = index.get(target)
+                    if rescued is None or not rescued.enabled:
+                        # on_error 指向**禁用**节点 —— 补救节点根本没跑，不算补救成功
+                        # （等价于「没有可用的补救」，任务算失败）
+                        had_normal_fail = True
                 cur = target
                 continue
 

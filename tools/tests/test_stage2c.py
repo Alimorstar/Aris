@@ -172,6 +172,22 @@ class RemediationCountsAsSuccessTest(unittest.TestCase):
         self.assertIn("跳转目标不存在", " ".join(msgs(bus, "error")))
         self.assertEqual(result.tasks[0].status, TASK_FAILED)
 
+    def test_on_error_to_disabled_node_still_fails_task(self):
+        """on_error 指向**禁用**节点 → 补救节点没跑，不能算补救成功。
+
+        这是 GPT 第 4 轮报告「待拍板 2」里那条：它只观察到了「顺序回落」，
+        但按用户已定的「补救成功才算成功」，补救节点压根没执行就不能算成功。
+        """
+        c = chain([task("t1", [
+            node("n1", "fail('这一步没成')", on_error="n2"),
+            node("n2", "log.info('补救节点跑了')", enabled=False),
+            node("n3", "log.info('三')"),
+        ])])
+        result, _, bus, _, _ = run(c)
+        self.assertNotIn("补救节点跑了", msgs(bus))
+        self.assertIn("三", msgs(bus))          # 顺序回落照旧
+        self.assertEqual(result.tasks[0].status, TASK_FAILED)
+
 
 if __name__ == "__main__":
     unittest.main()
