@@ -52,9 +52,12 @@ from __future__ import annotations
 
 import ast
 import builtins as _builtins
+import io
 import keyword
 import re
-import textwrap
+import tokenize
+import unicodedata
+from inspect import CO_GENERATOR
 from types import CodeType
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -106,7 +109,7 @@ def collect_identifiers(code: str) -> Set[str]:
         if isinstance(item, ast.Name):
             out.add(item.id)
         elif isinstance(item, ast.alias):
-            out.add(item.name)
+            out.add(item.name.split(".", 1)[0])
             if item.asname:
                 out.add(item.asname)
         elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -136,17 +139,8 @@ def node_function_name(
     """
     extra = set(avoid or ())
     candidate = (node.name or "").strip()
-    if (
-        candidate
-        and candidate.isidentifier()
-        and not keyword.iskeyword(candidate)
-        and not candidate.startswith("__")
-        and candidate not in RESERVED_NAMES
-        and candidate not in BUILTIN_NAMES
-        and candidate not in extra
-        and candidate not in used
-    ):
-        used.add(candidate)
+    if candidate and not node_name_problem(candidate, used, extra):
+        used.add(unicodedata.normalize("NFKC", candidate))
         return candidate
 
     base = "node_%d" % index
@@ -164,7 +158,58 @@ def node_function_name(
     return name
 
 
+def node_name_problem(name: str, used: Set[str], avoid: Set[str]) -> Optional[str]:
+    if not name.isidentifier():
+        return "不是合法的 Python 标识符"
+    if keyword.iskeyword(name):
+        return "是 Python 关键字"
+    canonical = unicodedata.normalize("NFKC", name)
+    if canonical.startswith("__"):
+        return "以 __ 开头"
+    if canonical in RESERVED_NAMES:
+        return "撞了注入到节点里的名字"
+    if canonical in BUILTIN_NAMES:
+        return "撞了 Python 内建名"
+    if canonical in avoid:
+        return "撞了链 preamble / 任务 preamble 里出现过的名字"
+    if canonical in used:
+        return "和同任务里前面的节点重名（含 Python 规范化后重名）"
+    return None
+
+
 # --------------------------------------------------------------------------- 语法检查
+
+
+def _literal_continuations(code: str) -> Set[int]:
+    """字符串起始行之后、结束行之前（含结束行）的行首不能改。"""
+    rows: Set[int] = set()
+    fstrings: List[int] = []
+    try:
+        for item in tokenize.generate_tokens(io.StringIO(code).readline):
+            kind = tokenize.tok_name[item.type]
+            if kind == "FSTRING_START":
+                fstrings.append(item.start[0])
+            elif kind == "FSTRING_END":
+                rows.update(range(fstrings.pop() + 1, item.end[0] + 1))
+            elif kind == "STRING":
+                rows.update(range(item.start[0] + 1, item.end[0] + 1))
+    except (tokenize.TokenError, SyntaxError):
+        return rows  # 编译负责报告错误
+    return rows
+
+
+def indent_code(code: str, prefix: str) -> str:
+    keep = _literal_continuations(code)
+    return "\n".join(prefix + line if line.strip() and i not in keep else line
+                     for i, line in enumerate(code.split("\n"), 1))
+
+
+def is_generator(code: CodeType, *path: str) -> bool:
+    """检查生成的函数本身，而不是它内部定义的其他作用域。"""
+    for name in path:
+        code = next(child for child in code.co_consts
+                    if isinstance(child, CodeType) and child.co_name == name)
+    return bool(code.co_flags & CO_GENERATOR)
 
 def _prepare(code: str) -> str:
     """统一**行首**缩进里的 tab，避免和生成的缩进混用导致 TabError。
@@ -180,7 +225,11 @@ def _prepare(code: str) -> str:
     if "\t" not in body:
         return body
     out: List[str] = []
-    for line in body.split("\n"):
+    keep = _literal_continuations(body)
+    for i, line in enumerate(body.split("\n"), 1):
+        if i in keep:
+            out.append(line)
+            continue
         stripped = line.lstrip(" \t")
         indent = line[: len(line) - len(stripped)]
         out.append(indent.expandtabs(4) + stripped)
@@ -294,9 +343,11 @@ def check_node_syntax(code: str, label: str) -> Optional[str]:
     names = _nonlocal_names(body)
     bind = ("    %s\n" % " = ".join(names + ["None"])) if names else ""
     offset = _CHECK_BASE_OFFSET + (1 if names else 0)
-    src = "def _outer():\n" + bind + "    def _f():\n" + textwrap.indent(body, "        ")
+    src = "def _outer():\n" + bind + "    def _f():\n" + indent_code(body, "        ")
     try:
-        compile(src, "<节点 %s>" % label, "exec")
+        compiled = compile(src, "<节点 %s>" % label, "exec")
+        if is_generator(compiled, "_outer", "_f"):
+            return "节点里不能用 yield / yield from（节点是普通函数，不是生成器）"
     except SyntaxError as exc:
         lineno = (exc.lineno - offset) if exc.lineno else 0
         suffix = ("（第 %d 行）" % lineno) if lineno > 0 else ""
@@ -341,7 +392,7 @@ def compile_task(
 
     preamble = _prepare(task.preamble)
     if preamble.strip():
-        parts.append(textwrap.indent(preamble, "    ") + "\n")
+        parts.append(indent_code(preamble, "    ") + "\n")
 
     for index, node in enumerate(task.nodes):
         fname = node_function_name(node, index, used, avoid)
@@ -353,7 +404,7 @@ def compile_task(
             errors[node.id] = problem
             body = "raise RuntimeError(%r)" % problem
         parts.append("    def %s():\n" % fname)
-        parts.append(textwrap.indent(body, "        ") + "\n")
+        parts.append(indent_code(body, "        ") + "\n")
 
     by_id = ", ".join("%r: %s" % (nid, fn) for nid, fn in names.items())
 
@@ -372,7 +423,10 @@ def compile_task(
     parts.append("    %s.update({%s})\n" % (REG_BY_ID, by_id))
     parts.append("    %s.update({%s})\n" % (REG_BY_NAME, by_name))
 
-    return compile("".join(parts), filename, "exec"), names, errors
+    compiled = compile("".join(parts), filename, "exec")
+    if is_generator(compiled, TASK_FN_NAME):
+        raise SyntaxError("任务 preamble 本身不能用 yield / yield from")
+    return compiled, names, errors
 
 
 # --------------------------------------------------------------------------- 变量

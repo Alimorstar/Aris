@@ -14,7 +14,7 @@ id 重复、schedule 不合法）必须拦 —— 存进去就是坏链，加载
 :func:`inspect_chain` 比 ``Chain.validate()`` 多查这些：
 
 - 链 / 任务 preamble 的语法；
-- 每个节点的语法（``check_node_syntax``：语法错、``yield`` / ``await`` / ``async def``）；
+- 每个节点的语法（``check_node_syntax``：语法错、``yield`` / ``await``）；
 - ``nonlocal x`` 在任务 preamble 里没有绑定 —— 单查节点语法查不出来，
   但整个任务函数会编译失败、这个任务一个节点都跑不了；
 - 一堆「能跑但会坑人」的警告（空节点、重名节点、跳到禁用节点、manual 却排了 next_run……）。
@@ -26,22 +26,21 @@ from __future__ import annotations
 
 import ast
 import copy
-import keyword
-import textwrap
 import time
 from typing import Any, Dict, List, Optional
 
 from ..errors import SchemaError, ValidationError
 from ..models import MODE_MANUAL, MODE_ONCE, Chain, Task, iso_to_ts, new_id
 from .namespace import (
-    BUILTIN_NAMES,
-    RESERVED_NAMES,
     _prepare,
     check_node_syntax,
     collect_identifiers,
     compile_chain_preamble,
     compile_task,
+    indent_code,
+    is_generator,
     node_function_name,
+    node_name_problem,
 )
 
 
@@ -90,7 +89,7 @@ def check_code(code: str, kind: str = "node", label: str = "") -> Optional[str]:
 
     ``kind``：
 
-    - ``node``  节点代码（会额外拦 ``yield`` / ``await`` / ``async def``）；
+    - ``node``  节点代码（会额外拦 ``yield`` / ``await``）；
     - ``chain`` 链 preamble（脚本位置，模块级）；
     - ``task``  任务 preamble（任务函数体开头）。
 
@@ -108,9 +107,11 @@ def check_code(code: str, kind: str = "node", label: str = "") -> Optional[str]:
         return None
     if kind == "task":
         body = _prepare(code) if (code or "").strip() else "pass"
-        src = "def _aris_task_probe():\n" + textwrap.indent(body, "    ")
+        src = "def _aris_task_probe():\n" + indent_code(body, "    ")
         try:
-            compile(src, "<任务 preamble %s>" % (label or ""), "exec")
+            compiled = compile(src, "<任务 preamble %s>" % (label or ""), "exec")
+            if is_generator(compiled, "_aris_task_probe"):
+                return "任务 preamble 本身不能用 yield / yield from"
         except SyntaxError as exc:
             return _syntax_text(exc, "任务 preamble", offset=1)
         except ValueError as exc:
@@ -238,7 +239,7 @@ def _task_level(chain: Chain, task: Task, chain_names: set,
         errors.append({
             "where": where,
             "message": "任务 preamble 里有 return —— 任务函数会提前返回，"
-                       "节点一个都不会注册，这个任务必然失败（要提前结束请用节点里的 fail/abort）",
+                       "如果执行到这里，节点不会注册；要提前结束请用节点里的 fail/abort",
         })
 
     avoid = set(chain_names) | collect_identifiers(task.preamble)
@@ -262,13 +263,13 @@ def _task_level(chain: Chain, task: Task, chain_names: set,
     # 节点函数名：编译时真的会退回 node_N 的，提醒一下（节点代码里就没法用名字调用它）
     used: set = set()
     for index, node in enumerate(task.nodes):
-        reason = _node_name_problem(node.name, used, avoid)
+        reason = node_name_problem(node.name.strip(), used, avoid)
         fname = node_function_name(node, index, used, avoid)
         if node.name and fname != node.name:
             warnings.append({
                 "where": "%s / 节点 %s" % (where, node.label),
                 "message": "节点名 %r 不能直接当函数名（%s），运行时改用 %s —— "
-                           "别的节点没法用名字调它，用 id"
+                           "直接调用请用实际函数名；重名时请用节点 id 区分"
                            % (node.name, reason or "和别的节点重名", fname),
             })
 
@@ -296,27 +297,6 @@ def _preamble_has_own_return(code: str) -> bool:
             continue  # 嵌套作用域归它自己
         stack.extend(ast.iter_child_nodes(item))
     return False
-
-
-def _node_name_problem(name: str, used: set, avoid: set) -> Optional[str]:
-    """节点名为什么不能直接当函数名（和 ``namespace.node_function_name`` 同一套判据）。"""
-    if not name:
-        return None
-    if not name.isidentifier():
-        return "不是合法的 Python 标识符"
-    if keyword.iskeyword(name):
-        return "是 Python 关键字"
-    if name.startswith("__"):
-        return "以 __ 开头"
-    if name in RESERVED_NAMES:
-        return "撞了注入到节点里的名字"
-    if name in BUILTIN_NAMES:
-        return "撞了 Python 内建名"
-    if name in avoid:
-        return "撞了链 preamble / 任务 preamble 里出现过的名字"
-    if name in used:
-        return "和同任务里前面的节点重名"
-    return None
 
 
 def _task_warnings(task: Task, warnings: List[Dict[str, str]]) -> None:
