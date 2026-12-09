@@ -24,13 +24,18 @@ id 重复、schedule 不合法）必须拦 —— 存进去就是坏链，加载
 
 from __future__ import annotations
 
+import ast
 import copy
+import keyword
 import textwrap
+import time
 from typing import Any, Dict, List, Optional
 
 from ..errors import SchemaError, ValidationError
-from ..models import MODE_MANUAL, Chain, Task, new_id
+from ..models import MODE_MANUAL, MODE_ONCE, Chain, Task, iso_to_ts, new_id
 from .namespace import (
+    BUILTIN_NAMES,
+    RESERVED_NAMES,
     _prepare,
     check_node_syntax,
     collect_identifiers,
@@ -123,7 +128,7 @@ def _syntax_text(exc: SyntaxError, what: str, offset: int = 0) -> str:
 # --------------------------------------------------------------------------- 整链检查
 
 def inspect_chain(data: Any) -> Dict[str, Any]:
-    """深度检查一份链 JSON。**不写任何东西**，也不抛异常。
+    """深度检查一份链 JSON。**不写任何东西，也绝不抛异常**。
 
     **空 id 会在内存里先补上**（和 ``create_chain`` / ``update_chain`` 同一个口径）——
     前端拿着「还没分配 id 的草稿」来校验是正常操作，不该因为缺 id 就被判不合法。
@@ -135,7 +140,19 @@ def inspect_chain(data: Any) -> Dict[str, Any]:
 
     - ``errors`` 里有东西 = 这份链**不该存**（结构错）或**存了会出事**（任务编译不过）。
     - ``warnings`` 是「能跑，但八成不是用户想要的」。
+
+    「绝不抛异常」是硬契约（``validate_chain`` 命令靠它）：检查器自己出任何意外，
+    都转成一条 error 返回，绝不让异常逃到 IPC 层被兜成 ``internal``。
     """
+    try:
+        return _inspect(data)
+    except Exception as exc:  # noqa: BLE001 —— 契约：不抛
+        return _report(False, [{"where": "检查器",
+                               "message": "校验过程本身出错：%s: %s"
+                                          % (type(exc).__name__, exc)}], [])
+
+
+def _inspect(data: Any) -> Dict[str, Any]:
     errors: List[Dict[str, str]] = []
     warnings: List[Dict[str, str]] = []
 
@@ -197,6 +214,18 @@ def _chain_level(chain: Chain, errors: List[Dict[str, str]],
             "where": "链 %s" % chain.label,
             "message": "链是禁用的但排了 next_run —— 禁用期间不会跑，重新启用后会立刻跑",
         })
+    if chain.schedule.mode == MODE_ONCE and chain.schedule.at:
+        try:
+            at = iso_to_ts(chain.schedule.at)
+        except ValidationError:
+            at = None
+        if at is not None and at <= time.time():
+            warnings.append({
+                "where": "链 %s" % chain.label,
+                "message": "schedule.mode=once 的 at（%s）已经过去了 —— 不会再排 next_run，"
+                           "这条链永远不会再自动跑；想让它跑就改 at，或改成 manual 手动触发"
+                           % chain.schedule.at,
+            })
 
 
 def _task_level(chain: Chain, task: Task, chain_names: set,
@@ -204,6 +233,13 @@ def _task_level(chain: Chain, task: Task, chain_names: set,
     where = "任务 %s" % task.label
     if not task.nodes:
         warnings.append({"where": where, "message": "一个节点都没有 —— 这个任务会直接算成功"})
+
+    if _preamble_has_own_return(task.preamble):
+        errors.append({
+            "where": where,
+            "message": "任务 preamble 里有 return —— 任务函数会提前返回，"
+                       "节点一个都不会注册，这个任务必然失败（要提前结束请用节点里的 fail/abort）",
+        })
 
     avoid = set(chain_names) | collect_identifiers(task.preamble)
     try:
@@ -226,16 +262,61 @@ def _task_level(chain: Chain, task: Task, chain_names: set,
     # 节点函数名：编译时真的会退回 node_N 的，提醒一下（节点代码里就没法用名字调用它）
     used: set = set()
     for index, node in enumerate(task.nodes):
+        reason = _node_name_problem(node.name, used, avoid)
         fname = node_function_name(node, index, used, avoid)
         if node.name and fname != node.name:
             warnings.append({
                 "where": "%s / 节点 %s" % (where, node.label),
-                "message": "节点名 %r 不能直接当函数名（不是合法标识符 / 撞了注入名 / "
-                           "撞了内建名 / 和别的节点重名），运行时改用 %s —— "
-                           "别的节点没法用名字调它，用 id" % (node.name, fname),
+                "message": "节点名 %r 不能直接当函数名（%s），运行时改用 %s —— "
+                           "别的节点没法用名字调它，用 id"
+                           % (node.name, reason or "和别的节点重名", fname),
             })
 
     _task_warnings(task, warnings)
+
+
+def _preamble_has_own_return(code: str) -> bool:
+    """任务 preamble 自己这一层有没有 ``return``（嵌套函数里的不算）。
+
+    任务 preamble 是任务函数的函数体开头，``return`` 会让任务函数提前返回 ——
+    节点一个都不会注册，执行器判整个任务失败，而语法检查完全通过。
+    """
+    if not (code or "").strip():
+        return False
+    try:
+        tree = ast.parse(_prepare(code))
+    except (SyntaxError, ValueError):
+        return False  # 语法错由后面的 compile 统一报
+    stack = list(tree.body)
+    while stack:
+        item = stack.pop()
+        if isinstance(item, ast.Return):
+            return True
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue  # 嵌套作用域归它自己
+        stack.extend(ast.iter_child_nodes(item))
+    return False
+
+
+def _node_name_problem(name: str, used: set, avoid: set) -> Optional[str]:
+    """节点名为什么不能直接当函数名（和 ``namespace.node_function_name`` 同一套判据）。"""
+    if not name:
+        return None
+    if not name.isidentifier():
+        return "不是合法的 Python 标识符"
+    if keyword.iskeyword(name):
+        return "是 Python 关键字"
+    if name.startswith("__"):
+        return "以 __ 开头"
+    if name in RESERVED_NAMES:
+        return "撞了注入到节点里的名字"
+    if name in BUILTIN_NAMES:
+        return "撞了 Python 内建名"
+    if name in avoid:
+        return "撞了链 preamble / 任务 preamble 里出现过的名字"
+    if name in used:
+        return "和同任务里前面的节点重名"
+    return None
 
 
 def _task_warnings(task: Task, warnings: List[Dict[str, str]]) -> None:
@@ -286,11 +367,14 @@ def _task_compile_error(task: Task, exc: SyntaxError) -> str:
     最常见的原因有两个：任务 preamble 有语法错；节点里 ``nonlocal x`` 而任务 preamble
     里没有 ``x``（``check_node_syntax`` 单查节点时会给它补一个假绑定，所以单查查不出来，
     到整任务编译才炸 —— 这个坑必须在这里拦下）。
+
+    ``nonlocal`` 只能指向**任务 preamble**（外层函数）的变量：链 preamble 是脚本位置，
+    节点要改它得用 ``global`` —— 说「链 preamble 或任务 preamble」会把人引向错的方向。
     """
     msg = str(getattr(exc, "msg", "") or exc)
     if "nonlocal" in msg:
-        return ("编译失败：%s —— 节点里 nonlocal 的变量必须先在链 preamble 或任务 preamble "
-                "里有定义" % msg)
+        return ("编译失败：%s —— 节点里 nonlocal 的变量必须先在**任务 preamble** 里有定义"
+                "（链 preamble 是脚本位置，节点要改它得用 global）" % msg)
     lines = (task.preamble or "").split("\n")
     lineno = (exc.lineno or 0) - 1  # 生成代码第 1 行是 def 那一行
     if 1 <= lineno <= len(lines):
