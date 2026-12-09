@@ -29,7 +29,7 @@ from ..core.runtime import Runtime
 from ..errors import CommandError, HandshakeError, IpcError
 from ..version import IPC_HOST, IPC_PORT_FIRST, IPC_PORT_LAST, PROTO_VERSION
 from . import proto
-from .peer import peer_pid
+from .peer import peer_pid, peer_user
 
 #: 默认订阅哪些事件（``notice`` 是 daemon 推给订阅者的提示，见 doc/19 §6 补充）
 DEFAULT_EVENTS = ("log", "status", "run", "chains_changed", "notice")
@@ -293,10 +293,14 @@ class IpcServer:
             agreed = proto.negotiate_proto(PROTO_VERSION, int(info["proto"]))
             claimed = info.get("pid")
             actual = peer_pid(chan.sock)
+            # 对端是哪个用户：按真实 PID 查进程 token。查不到就记 "?"，
+            # **不要**退回后端自己的用户名 —— 提权之后那永远是管理员，跨用户追责等于没有。
+            who = peer_user(actual) if actual else None
             source = {
                 "pid": claimed if claimed is not None else "?",
-                "user": _current_user(),
+                "user": who or "?",
                 "peer_pid": actual,
+                "backend_user": _current_user(),
             }
             if actual is not None and isinstance(claimed, int) and not isinstance(claimed, bool) \
                     and claimed != actual:

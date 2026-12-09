@@ -85,14 +85,21 @@ def _read_table() -> Optional[tuple]:
 
 
 def peer_pid(sock: object) -> Optional[int]:
-    """这条连接的对端进程 PID。拿不到返回 ``None``（**不抛**）。"""
+    """这条连接的**对端**进程 PID。拿不到返回 ``None``（**不抛**）。
+
+    连接表里一条 loopback 连接有**两行**：一行属于服务端（本进程），
+    一行属于客户端。要找对端，必须匹配**方向相反**的那一行 ——
+    也就是「它的本地端口 = 我的远端端口，它的远端端口 = 我的本地端口」。
+    （第一版按自己的方向匹配，结果永远返回后端自己的 PID；因为自测两端同进程，
+    断言还绿了 —— 外部审查跨进程复现。）
+    """
     try:
         raw = getattr(sock, "sock", sock)
         local = raw.getsockname()
         remote = raw.getpeername()
         if len(local) < 2 or len(remote) < 2:
             return None
-        lport, rport = int(local[1]), int(remote[1])
+        my_local, my_remote = int(local[1]), int(remote[1])
 
         table = _read_table()
         if table is None:
@@ -102,8 +109,9 @@ def peer_pid(sock: object) -> Optional[int]:
         hits = set()
         for i in range(count):
             row = rows[i]
-            if lport in _port_candidates(row.dwLocalPort) and \
-                    rport in _port_candidates(row.dwRemotePort):
+            # 对端那一行：它的 local = 我的 remote，它的 remote = 我的 local
+            if my_remote in _port_candidates(row.dwLocalPort) and \
+                    my_local in _port_candidates(row.dwRemotePort):
                 pid = int(row.dwOwningPid)
                 if pid:
                     hits.add(pid)
@@ -114,4 +122,89 @@ def peer_pid(sock: object) -> Optional[int]:
         return None
 
 
-__all__ = ["peer_pid"]
+#: ``OpenProcess`` 的最小权限：只要能查 token 就行
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_TOKEN_QUERY = 0x0008
+_TOKEN_USER_CLASS = 1
+
+
+class _SidAndAttributes(ctypes.Structure):
+    _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+
+class _TokenUser(ctypes.Structure):
+    _fields_ = [("User", _SidAndAttributes)]
+
+
+def peer_user(pid: Optional[int]) -> Optional[str]:
+    """对端进程属于哪个 Windows 用户（``域\\用户名``）。拿不到返回 ``None``。
+
+    握手帧里没有用户信息，后端以前记的是**自己**的 ``getpass.getuser()`` ——
+    提权之后那永远是管理员，跨用户追责等于没有。这里按 PID 查进程 token。
+    查不到（进程已退出、权限不够、不是 Windows）就返回 ``None``，调用方自己决定记什么。
+    """
+    if not pid or sys.platform != "win32":
+        return None
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        # **必须声明 argtypes**：不声明的话 ctypes 会把句柄当 32 位 int 传，
+        # 64 位系统上直接被截断，函数返回失败（第一版就栽在这）。
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        advapi32.OpenProcessToken.restype = wintypes.BOOL
+        advapi32.OpenProcessToken.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)
+        ]
+        advapi32.GetTokenInformation.restype = wintypes.BOOL
+        advapi32.GetTokenInformation.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        advapi32.LookupAccountSidW.restype = wintypes.BOOL
+        advapi32.LookupAccountSidW.argtypes = [
+            wintypes.LPCWSTR, ctypes.c_void_p, wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD),
+        ]
+
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return None
+        try:
+            token = wintypes.HANDLE()
+            if not advapi32.OpenProcessToken(handle, _TOKEN_QUERY, ctypes.byref(token)):
+                return None
+            try:
+                size = wintypes.DWORD(0)
+                advapi32.GetTokenInformation(token, _TOKEN_USER_CLASS, None, 0,
+                                             ctypes.byref(size))
+                if not size.value:
+                    return None
+                buf = ctypes.create_string_buffer(size.value)
+                if not advapi32.GetTokenInformation(token, _TOKEN_USER_CLASS, buf, size,
+                                                    ctypes.byref(size)):
+                    return None
+                token_user = _TokenUser.from_buffer(buf)
+                name = ctypes.create_unicode_buffer(256)
+                domain = ctypes.create_unicode_buffer(256)
+                name_len = wintypes.DWORD(len(name))
+                domain_len = wintypes.DWORD(len(domain))
+                sid_type = wintypes.DWORD(0)
+                if not advapi32.LookupAccountSidW(
+                    None, token_user.User.Sid, name, ctypes.byref(name_len),
+                    domain, ctypes.byref(domain_len), ctypes.byref(sid_type),
+                ):
+                    return None
+                return ("%s\\%s" % (domain.value, name.value)) if domain.value else name.value
+            finally:
+                kernel32.CloseHandle(token)
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:  # noqa: BLE001 —— 只用于审计
+        return None
+
+
+__all__ = ["peer_pid", "peer_user"]
