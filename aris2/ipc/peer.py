@@ -20,7 +20,7 @@ import ctypes
 import socket
 import sys
 from ctypes import wintypes
-from typing import List, Optional
+from typing import Optional
 
 #: ``GetExtendedTcpTable`` 的 ``TableClass``：带 owning PID 的连接表
 TCP_TABLE_OWNER_PID_CONNECTIONS = 4
@@ -38,15 +38,12 @@ class _MibTcpRowOwnerPid(ctypes.Structure):
     ]
 
 
-def _port_candidates(dword: int) -> List[int]:
-    """``dwLocalPort`` / ``dwRemotePort`` 的两种读法。
+def _port(dword: int) -> int:
+    return socket.ntohs(dword & 0xFFFF)
 
-    文档说端口按网络字节序放在低 16 位，但不同实现里也有人直接读低 16 位。
-    两种都当候选，匹配上哪种算哪种 —— 匹配不上就返回 ``None``，不猜。
-    """
-    low = dword & 0xFFFF
-    swapped = ((low & 0xFF) << 8) | ((low >> 8) & 0xFF)
-    return [swapped] if swapped == low else [swapped, low]
+
+def _ipv4(addr: str) -> int:
+    return int.from_bytes(socket.inet_aton(addr), "little")
 
 
 def _read_table() -> Optional[tuple]:
@@ -99,7 +96,8 @@ def peer_pid(sock: object) -> Optional[int]:
         remote = raw.getpeername()
         if len(local) < 2 or len(remote) < 2:
             return None
-        my_local, my_remote = int(local[1]), int(remote[1])
+        my_local = (_ipv4(local[0]), int(local[1]))
+        my_remote = (_ipv4(remote[0]), int(remote[1]))
 
         table = _read_table()
         if table is None:
@@ -110,8 +108,9 @@ def peer_pid(sock: object) -> Optional[int]:
         for i in range(count):
             row = rows[i]
             # 对端那一行：它的 local = 我的 remote，它的 remote = 我的 local
-            if my_remote in _port_candidates(row.dwLocalPort) and \
-                    my_local in _port_candidates(row.dwRemotePort):
+            if (row.dwState == 5  # MIB_TCP_STATE_ESTAB
+                    and (row.dwLocalAddr, _port(row.dwLocalPort)) == my_remote
+                    and (row.dwRemoteAddr, _port(row.dwRemotePort)) == my_local):
                 pid = int(row.dwOwningPid)
                 if pid:
                     hits.add(pid)
@@ -188,11 +187,17 @@ def peer_user(pid: Optional[int]) -> Optional[str]:
                                                     ctypes.byref(size)):
                     return None
                 token_user = _TokenUser.from_buffer(buf)
-                name = ctypes.create_unicode_buffer(256)
-                domain = ctypes.create_unicode_buffer(256)
-                name_len = wintypes.DWORD(len(name))
-                domain_len = wintypes.DWORD(len(domain))
+                name_len = wintypes.DWORD(0)
+                domain_len = wintypes.DWORD(0)
                 sid_type = wintypes.DWORD(0)
+                advapi32.LookupAccountSidW(
+                    None, token_user.User.Sid, None, ctypes.byref(name_len),
+                    None, ctypes.byref(domain_len), ctypes.byref(sid_type),
+                )
+                if not name_len.value:
+                    return None
+                name = ctypes.create_unicode_buffer(name_len.value)
+                domain = ctypes.create_unicode_buffer(max(1, domain_len.value))
                 if not advapi32.LookupAccountSidW(
                     None, token_user.User.Sid, name, ctypes.byref(name_len),
                     domain, ctypes.byref(domain_len), ctypes.byref(sid_type),

@@ -14,7 +14,7 @@ import time
 import unittest
 
 from aris2.ipc import peer
-from aris2.ipc.peer import _port_candidates, peer_pid, peer_user
+from aris2.ipc.peer import _port, peer_pid, peer_user
 
 #: 子进程：连上后原地等着，直到被杀掉
 _CHILD = (
@@ -29,13 +29,13 @@ class PortCandidateTest(unittest.TestCase):
 
     def test_network_order_is_decoded(self):
         # 47800 = 0xBAB8；按网络字节序放在低 16 位就是 0xB8BA
-        self.assertIn(47800, _port_candidates(0xB8BA))
+        self.assertEqual(_port(0xB8BA), 47800)
 
-    def test_plain_low_word_is_also_a_candidate(self):
-        self.assertIn(47800, _port_candidates(47800))
+    def test_only_network_byte_order_is_used(self):
+        self.assertEqual(_port(47800), 0xB8BA)
 
-    def test_same_value_yields_one_candidate(self):
-        self.assertEqual(_port_candidates(0x0101), [257])
+    def test_equal_bytes_decode_to_same_value(self):
+        self.assertEqual(_port(0x0101), 257)
 
 
 class PeerPidCrossProcessTest(unittest.TestCase):
@@ -45,6 +45,7 @@ class PeerPidCrossProcessTest(unittest.TestCase):
         self.srv = socket.socket()
         self.srv.bind(("127.0.0.1", 0))
         self.srv.listen(1)
+        self.srv.settimeout(5)
         self.addCleanup(self.srv.close)
         self.child = subprocess.Popen(
             [sys.executable, "-c", _CHILD, str(self.srv.getsockname()[1])],
@@ -62,6 +63,7 @@ class PeerPidCrossProcessTest(unittest.TestCase):
                 self.child.wait(timeout=5)
             except subprocess.TimeoutExpired:  # pragma: no cover
                 self.child.kill()
+                self.child.wait(timeout=5)
 
     def test_returns_the_client_pid_not_the_backend(self):
         got = peer_pid(self.conn)
