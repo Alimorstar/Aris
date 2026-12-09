@@ -200,37 +200,48 @@ def plan_tasks(
     真正开跑之前把「节点没暴露」「节点不存在」这类错误同步返回给调用方。
     """
     tasks = list(chain.tasks)
-    if not tasks:
-        return []
-
     if start_node is not None:
+        wanted = chain.find_task(start_task) if start_task is not None else None
+        if wanted is not None:
+            try:
+                selected = wanted.find_node(start_node)
+            except NodeNotFound:
+                pass  # 查其他任务仅用于区分不存在与任务不匹配
+            else:
+                if not selected.expose:
+                    raise CommandError("node_not_exposed", "节点 %s 未暴露给控制台" % selected.label)
+                return [(wanted, selected.id, selected.id)]
+        ambiguity = None
         found_task: Optional[Task] = None
         found_node: Optional[Node] = None
         for t in tasks:
             try:
                 found_node = t.find_node(start_node)
-            except (NodeNotFound, ValidationError):
+            except NodeNotFound:
+                continue
+            except ValidationError as exc:
+                ambiguity = exc
                 continue
             found_task = t
             break
         if found_task is None or found_node is None:
+            if ambiguity is not None and wanted is None:
+                raise CommandError("bad_start", str(ambiguity)) from ambiguity
             raise CommandError(
                 "node_not_found",
                 "任务链 %s 里找不到节点：%s" % (chain.label, start_node),
+            )
+        if wanted is not None:
+            raise CommandError(
+                "node_task_mismatch",
+                "节点 %s 属于任务 %s，不是指定的 %s"
+                % (found_node.label, found_task.label, wanted.label),
             )
         if not found_node.expose:
             raise CommandError(
                 "node_not_exposed",
                 "节点 %s 没有暴露给控制台（expose=false），不能从它开始运行" % found_node.label,
             )
-        if start_task is not None:
-            wanted = chain.find_task(start_task)
-            if wanted.id != found_task.id:
-                raise CommandError(
-                    "node_task_mismatch",
-                    "节点 %s 属于任务 %s，不是指定的 %s"
-                    % (found_node.label, found_task.label, wanted.label),
-                )
         return [(found_task, found_node.id, found_node.id)]
 
     if start_task is not None:
@@ -350,7 +361,13 @@ class ChainRunner:
     # ------------------------------------------------------------------ 入口
 
     def run(self) -> ChainResult:
-        """跑完整条链。"""
+        """跑完整条链，异常退出也封闭节点上下文。"""
+        try:
+            return self._run()
+        finally:
+            self._ctx.mark_ended()
+
+    def _run(self) -> ChainResult:
         started = time.time()
         result = ChainResult(
             run_id=self._run_id,
@@ -370,8 +387,8 @@ class ChainRunner:
             raise CommandError("bad_start", str(exc)) from exc
 
         # ---- 链级 preamble（脚本位置）：模块级语义，赋值直接落进链命名空间 ----
-        preamble_error = self._run_chain_preamble()
-        if preamble_error:
+        preamble_error = None if self._stop.is_set() else self._run_chain_preamble()
+        if preamble_error and not self._stop.is_set():
             result.status = CHAIN_FAILED
             result.error = preamble_error
             result.finished = time.time()
@@ -402,6 +419,8 @@ class ChainRunner:
                     result.error = "任务 %s %s：%s" % (task.label, tr.status, tr.error)
                 # 决策 18：有任务失败也继续跑后面的
 
+        if self._stop.is_set():
+            result.status = CHAIN_STOPPED
         result.finished = time.time()
         result.requested_next_run = self._state.get("requested_next_run")
         result.next_run_touched = "requested_next_run" in self._state
@@ -468,6 +487,9 @@ class ChainRunner:
         outcomes: List[NodeOutcome] = []
 
         while True:
+            if self._stop.is_set():
+                status, error = TASK_STOPPED, ""
+                break
             attempts += 1
             status, error, outcomes = self._run_task_once(
                 task, attempts, start_node_id, console_start
@@ -590,6 +612,8 @@ class ChainRunner:
             attempted.add(node.id)
             outcome = self._run_node(task, node, attempt, by_id)
             outcomes.append(outcome)
+            if self._stop.is_set():
+                return (TASK_STOPPED, "", outcomes)
 
             is_error_jump = False
             if outcome.status == STATUS_OK:
@@ -627,6 +651,8 @@ class ChainRunner:
 
             cur = graph.sequential_next(task, node.id, attempted)
 
+        if self._stop.is_set():
+            return (TASK_STOPPED, "", outcomes)
         if had_normal_fail:
             return (TASK_FAILED, "有节点普通失败，且没有可用的 on_error 补救", outcomes)
         return (TASK_OK, "", outcomes)
@@ -729,17 +755,15 @@ class ChainRunner:
             return (STATUS_FAIL, str(exc))
         if isinstance(exc, SystemExit):
             code = exc.code
-            if code in (0, None):
+            if code is None or (isinstance(code, int) and code == 0):
                 return (STATUS_OK, "")
-            return (STATUS_FAIL, "节点调用了 sys.exit(%r)" % (code,))
-
-        # fail() 和未捕获异常都走节点配置的失败级别
-        if isinstance(exc, NodeFail):
+            msg = "节点调用了 sys.exit(%r)" % (code,)
+        elif isinstance(exc, NodeFail):
             msg = str(exc)
         else:
             msg = "%s: %s" % (type(exc).__name__, exc)
             self._log("debug", "节点 %s 异常堆栈：\n%s"
-                      % (node.label, traceback.format_exc()), task.id, node.id)
+                      % (node.label, "".join(traceback.format_exception(exc))), task.id, node.id)
         self._log("error", "节点 %s 失败：%s" % (node.label, msg), task.id, node.id)
 
         if node.on_fail == FAIL_TASK:
