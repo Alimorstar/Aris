@@ -37,6 +37,7 @@ from ..store import ChainStore
 from ..version import APP_VERSION, PROTO_VERSION, SCHEMA_VERSION
 from .executor import CHAIN_FAILED, ChainResult, ChainRunner, plan_tasks
 from .scheduler import Scheduler
+from .write_api import ARG_TYPES_BY_CMD, WRITE_COMMANDS, WriteCommandsMixin
 
 #: 内存里保留多少条运行历史
 HISTORY_KEEP = 200
@@ -115,7 +116,7 @@ class _FileSink:
                 )
 
 
-class Runtime:
+class Runtime(WriteCommandsMixin):
     """后端运行时。"""
 
     #: 命令名 → (处理方法名, 允许的参数名)
@@ -130,6 +131,12 @@ class Runtime:
         "get_history": ("_cmd_get_history", ("key", "limit")),
         "reload": ("_cmd_reload", ()),
         "shutdown": ("_cmd_shutdown", ()),
+        # ---- 写命令（实现见 core/write_api.py）----
+        "create_chain": ("_cmd_create_chain", ("chain",)),
+        "update_chain": ("_cmd_update_chain", ("chain", "expected_updated_at", "expected_rev")),
+        "delete_chain": ("_cmd_delete_chain", ("key",)),
+        "validate_chain": ("_cmd_validate_chain", ("chain",)),
+        "check_code": ("_cmd_check_code", ("code", "kind", "label")),
     }
 
     #: 参数名 → 期望类型。``handle`` 按这张表校验**类型**（doc/19 §5.1：
@@ -153,6 +160,11 @@ class Runtime:
         "get_chain": ("key",),
         "run_chain": ("key",),
         "stop_chain": ("key",),
+        "create_chain": ("chain",),
+        "update_chain": ("chain",),
+        "delete_chain": ("key",),
+        "validate_chain": ("chain",),
+        "check_code": ("code",),
     }
 
     def __init__(
@@ -235,8 +247,13 @@ class Runtime:
     # ================================================================== 链缓存
 
     def refresh_chains(self, force: bool = False) -> bool:
-        """目录变了就重新加载。返回有没有重新加载。"""
+        """目录变了就重新加载。返回有没有重新加载。
+
+        真的重载了**且内容确实变了**才推 ``chains_changed`` —— 调度器每 3 秒调一次，
+        ``_resolve_chain`` 找不到时还会 ``force=True``，不加这个判断会刷事件。
+        """
         with self._chain_io_lock:
+            before = self._chains_fingerprint()
             for _ in range(2):
                 sig = self.store.scan_signature()
                 with self._lock:
@@ -253,6 +270,8 @@ class Runtime:
         for err in errors:
             self.logbus.error(err)
         self.logbus.info("链列表已刷新：%d 条" % len(chains))
+        if self._chains_fingerprint() != before:
+            self._notify_chains_changed("rescan")
         return True
 
     def iter_chains(self) -> List[Chain]:
@@ -267,21 +286,15 @@ class Runtime:
     # ================================================================== ChainBridge
 
     def save_chain(self, chain: Chain) -> None:
-        """把链写进磁盘，**写成功才更新缓存**。
+        """把链写进磁盘，**写成功才更新缓存**，然后推 ``chains_changed``。
 
         失败（校验不过 / 写不进去）时缓存原封不动 —— 内存和磁盘必须一致，
         否则目录指纹没变、``refresh_chains`` 永远不会重载，坏链会一直留在内存里。
         """
         with self._chain_io_lock:
-            before = self.store.scan_signature()
-            path = self.store.save(chain)
-            after = self.store.scan_signature()
-            with self._lock:
-                self._chains[chain.id] = chain.snapshot()
-                # 仅当写入前目录已同步、其他文件未变，才沿用快速路径。
-                unchanged = tuple(item for item in before if item[0] != path.name) == tuple(
-                    item for item in after if item[0] != path.name)
-                self._sig = after if self._sig == before and unchanged else None
+            self._save_locked(chain)
+        # 锁外推事件：订阅者再慢也不该堵住链文件 IO。
+        self._notify_chains_changed("save", chain.id)
 
     def delete_chain(self, chain_id: str) -> bool:
         with self._chain_io_lock:
@@ -290,7 +303,9 @@ class Runtime:
                 with self._lock:
                     self._chains.pop(chain_id, None)
                     self._sig = None
-            return ok
+        if ok:
+            self._notify_chains_changed("delete", chain_id)
+        return ok
 
     def get_chain(self, chain_id: str) -> Optional[Chain]:
         """取一条链的**快照**（深拷贝）。
@@ -620,7 +635,9 @@ class Runtime:
                     % (cmd, name, ", ".join(allowed) or "无"),
                 )
         for name in sorted(args):
-            want = self._ARG_TYPES.get(name)
+            # 个别命令的参数名和别的命令撞了类型（chain：tail_log 里是字符串，
+            # 写命令里是整份 JSON 对象），按命令覆盖。
+            want = ARG_TYPES_BY_CMD.get(cmd, {}).get(name, self._ARG_TYPES.get(name))
             if want is None:
                 continue
             value = args[name]
@@ -636,10 +653,21 @@ class Runtime:
                     "命令 %s 的参数 %s 应该是 %s，实际是 %s（%r）"
                     % (cmd, name, want.__name__, type(value).__name__, value),
                 )
+        if cmd in WRITE_COMMANDS and not self._writes_allowed():
+            raise CommandError(
+                "write_disabled",
+                "后端配置 ipc.allow_write=false（只读模式），不接受命令 %s" % cmd,
+            )
         if source:
+            ref = args.get("key")
+            if ref is None and isinstance(args.get("chain"), dict):
+                ref = args["chain"].get("id")
+            peer = source.get("peer_pid")
             self.logbus.info(
-                "命令 %s 来自 pid=%s user=%s" % (cmd, source.get("pid", "?"), source.get("user", "?")),
-                chain_id=str(args.get("key", "")) if "key" in args else "",
+                "命令 %s 来自 pid=%s user=%s%s"
+                % (cmd, source.get("pid", "?"), source.get("user", "?"),
+                   (" 实际对端 pid=%s" % peer) if peer else ""),
+                chain_id=str(ref or ""),
             )
         return getattr(self, method_name)(**args)
 

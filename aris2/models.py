@@ -13,6 +13,7 @@ schema v1 的形状：
   "next_run": null,
   "created_at": "2026-12-04T22:00:00",
   "updated_at": "2026-12-04T22:00:00",
+  "rev": 3,
   "tasks": [
     {
       "id": "<task-uuid>",
@@ -442,7 +443,7 @@ class Schedule:
 
 _CHAIN_KEYS = {
     "schema", "id", "name", "kind", "enabled", "schedule", "next_run",
-    "created_at", "updated_at", "tasks", "preamble",
+    "created_at", "updated_at", "tasks", "preamble", "rev",
 }
 
 
@@ -475,6 +476,10 @@ class Chain:
     schema: int = SCHEMA_VERSION
     created_at: str = ""
     updated_at: str = ""
+    #: 修订号：**每落盘一次 +1**（``store.save`` → ``touch``）。
+    #: 乐观锁用它比 ``updated_at`` 可靠 —— ``updated_at`` 只到秒，
+    #: 同一秒内的两次保存撞不出来（前端 ``update_chain`` 用 ``expected_rev``）。
+    rev: int = 0
     _extra: Dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     # ------------------------------------------------------------------ 序列化
@@ -509,6 +514,7 @@ class Chain:
             schema=schema,
             created_at=_get_str(d, "created_at", where, default=stamp) or stamp,
             updated_at=_get_str(d, "updated_at", where, default=stamp) or stamp,
+            rev=_get_int(d, "rev", where, 0),
             _extra=_extra_of(d, _CHAIN_KEYS),
         )
 
@@ -524,6 +530,7 @@ class Chain:
             "next_run": self.next_run,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
+            "rev": self.rev,
             "tasks": [t.to_dict() for t in self.tasks],
         }
         return _merge_extra(base, self._extra)
@@ -534,6 +541,10 @@ class Chain:
         """整条链自检。加载时做一次，问题用中文说清楚。"""
         if not self.id:
             raise ValidationError("任务链的 id 为空")
+        if self.rev < 0:
+            raise ValidationError(
+                "任务链 %s 的 rev 不能是负数，实际是 %d" % (self.label, self.rev)
+            )
         if self.kind not in KINDS:
             raise ValidationError(
                 "任务链 %s 的 kind 只能是 %s，实际是 %r"
@@ -605,4 +616,6 @@ class Chain:
         return copy.deepcopy(self)
 
     def touch(self) -> None:
+        """落盘前调用：刷新 ``updated_at`` 并把 ``rev`` 加一。"""
         self.updated_at = now_iso()
+        self.rev = int(self.rev or 0) + 1

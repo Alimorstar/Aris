@@ -29,9 +29,10 @@ from ..core.runtime import Runtime
 from ..errors import CommandError, HandshakeError, IpcError
 from ..version import IPC_HOST, IPC_PORT_FIRST, IPC_PORT_LAST, PROTO_VERSION
 from . import proto
+from .peer import peer_pid
 
 #: 默认订阅哪些事件（``notice`` 是 daemon 推给订阅者的提示，见 doc/19 §6 补充）
-DEFAULT_EVENTS = ("log", "status", "run", "notice")
+DEFAULT_EVENTS = ("log", "status", "run", "chains_changed", "notice")
 
 #: 握手超时（秒）。握手帧没超时的话，本机任意进程都能挂住一条连接线程。
 HANDSHAKE_TIMEOUT = 10.0
@@ -290,10 +291,20 @@ class IpcServer:
             info = proto.check_handshake(hello, expect_role="client")
             # 协商结果必须真的用上（doc/19 §3：双方取较小值）
             agreed = proto.negotiate_proto(PROTO_VERSION, int(info["proto"]))
+            claimed = info.get("pid")
+            actual = peer_pid(chan.sock)
             source = {
-                "pid": info.get("pid", "?"),
+                "pid": claimed if claimed is not None else "?",
                 "user": _current_user(),
+                "peer_pid": actual,
             }
+            if actual is not None and isinstance(claimed, int) and not isinstance(claimed, bool) \
+                    and claimed != actual:
+                # 只记日志、不拦：自报 pid 本来就不该当鉴权依据（doc/19 §8）。
+                self._rt.logbus.warn(
+                    "连接自报 pid=%s，但实际对端进程是 pid=%s —— 自报信息不可信"
+                    % (claimed, actual)
+                )
             chan.send(proto.make_handshake("backend", os.getpid(), proto=agreed))
             chan.settimeout(None)
 

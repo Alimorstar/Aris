@@ -44,6 +44,10 @@ DEFAULTS: Dict[str, Any] = {
         "port_first": IPC_PORT_FIRST,
         "port_last": IPC_PORT_LAST,
         "connect_timeout": IPC_CONNECT_TIMEOUT,
+        # 允许改链 / 删链（create_chain / update_chain / delete_chain）。
+        # 关掉就是只读模式：查、触发、停止照常，写命令一律回 write_disabled。
+        # 多人共用一台机器、或者只想让 AI 客户端看不让它改时用。
+        "allow_write": True,
     },
     "exec": {
         # 单个节点最多走几趟（允许环，靠这个兜底）

@@ -187,6 +187,8 @@ class ChainApi:
         stamp = now_iso()
         clone.created_at = stamp
         clone.updated_at = stamp
+        # 新链的修订号从 0 开始（落盘时 touch() 会加到 1）
+        clone.rev = 0
         # 复制出来的链不该继承「正在跑」的状态
         clone.enabled = True
 
