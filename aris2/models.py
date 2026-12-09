@@ -103,11 +103,43 @@ def now_iso() -> str:
 
 
 def iso_to_ts(text: str) -> float:
-    """ISO 字符串 → 时间戳。解析不了抛 `ValidationError`。"""
+    """ISO 字符串 → 时间戳。解析不了抛 `ValidationError`。
+
+    ``OSError`` / ``OverflowError`` 也要接住：Windows 上 ``datetime.fromisoformat``
+    对「本地时区里不存在的时刻」（比如 1969-01-01T00:00:00 在 UTC+8）调 ``timestamp()``
+    会抛 ``OSError``，让它逃出去会把「链不合法」变成「后端内部出错」。
+    """
     try:
         return datetime.fromisoformat(text).timestamp()
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OSError, OverflowError) as exc:
         raise ValidationError("时间格式不对：%r（应该像 2026-12-05T10:00:00）" % (text,)) from exc
+
+
+#: 链 id 会直接拼成文件名（``<chains 目录>/<id>.json``），所以必须挡住能逃出目录的写法。
+#: 不做严格白名单（测试和手工文件里出现过中文 id），只禁「能改变路径」的东西。
+_ID_BAD_CHARS = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
+
+
+def check_id_shape(value: str, where: str) -> None:
+    """链 id 的形状检查。不合法抛 :class:`ValidationError`。
+
+    挡住：路径分隔符、盘符冒号、通配符、控制字符、``..``、首尾空白 / 结尾点
+    （Windows 会把结尾的点悄悄吃掉，文件名和 id 就对不上了）。
+    """
+    if not value or not value.strip():
+        raise ValidationError("%s 的 id 为空" % where)
+    if len(value) > 128:
+        raise ValidationError("%s 的 id 太长（%d 字符，上限 128）" % (where, len(value)))
+    if _ID_BAD_CHARS.search(value):
+        raise ValidationError(
+            "%s 的 id %r 含有不能用的字符（/ \\ : * ? \" < > | 或控制字符）"
+            " —— id 会拼成文件名，这样能写到任务链目录外面" % (where, value)
+        )
+    if value in (".", "..") or ".." in value:
+        raise ValidationError("%s 的 id %r 含有 ..，会逃出任务链目录" % (where, value))
+    if value != value.strip() or value.endswith("."):
+        raise ValidationError("%s 的 id %r 首尾有空白或以点结尾（Windows 会悄悄改掉文件名）"
+                              % (where, value))
 
 
 def _get_str(d: dict, key: str, where: str, default: Optional[str] = None,
@@ -541,6 +573,7 @@ class Chain:
         """整条链自检。加载时做一次，问题用中文说清楚。"""
         if not self.id:
             raise ValidationError("任务链的 id 为空")
+        check_id_shape(self.id, "任务链 %s" % self.label)
         if self.rev < 0:
             raise ValidationError(
                 "任务链 %s 的 rev 不能是负数，实际是 %d" % (self.label, self.rev)

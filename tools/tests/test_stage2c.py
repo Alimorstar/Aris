@@ -86,16 +86,25 @@ class NestedScopeSyntaxTest(unittest.TestCase):
         self.assertIn("3", msgs(bus))
 
     def test_nested_async_def_in_node_allowed(self):
-        """节点里**再套一层**定义的协程函数不归节点管。
+        """节点里定义协程函数是合法的 —— 它是**嵌套函数**，不是「把节点变成协程」。
 
-        （节点顶层写 ``async def`` 仍然拒 —— 「把节点当协程」的典型误用。）
+        顶层 ``async def`` 也放行：``async def fetch(): ...`` + ``asyncio.run(fetch())``
+        是常见写法，以前被判语法错 → 函数体被换成 ``raise`` → 合法节点运行时必失败
+        （外部审查复现）。真正要拦的是节点体**顶层**的 ``await`` / ``yield``。
         """
         self.assertIsNone(check_node_syntax(
             "def outer():\n"
             "    async def inner():\n"
             "        return 1\n"
             "    return inner", "甲"))
-        self.assertIsNotNone(check_node_syntax("async def f():\n    pass", "甲"))
+        self.assertIsNone(check_node_syntax("async def f():\n    pass", "甲"))
+        self.assertIsNone(check_node_syntax(
+            "import asyncio\n"
+            "async def fetch():\n"
+            "    return 1\n"
+            "asyncio.run(fetch())", "甲"))
+        # 节点体顶层的 await 仍然拒（那才是「节点自己是协程」）
+        self.assertIsNotNone(check_node_syntax("await foo()", "甲"))
 
     def test_nested_await_only_rejected_at_node_level(self):
         self.assertIsNone(check_node_syntax(

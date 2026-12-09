@@ -170,10 +170,13 @@ def _prepare(code: str) -> str:
     """统一**行首**缩进里的 tab，避免和生成的缩进混用导致 TabError。
 
     只改每行行首的空白 —— **行内内容一个字都不动**（字符串字面量里的真实 TAB
-    必须原样保留）。只有空白的代码整段变成 ``pass``（否则编译会报一个毫无意义的
-    「expected an indented block」）。
+    必须原样保留）。只有空白、或者**只有注释**的代码整段变成 ``pass``
+    （否则编译会报一个毫无意义的「expected an indented block」，节点会被判语法错、
+    运行时必然失败 —— 而「空节点算成功」是既定约定）。
     """
     body = code if (code or "").strip() else "pass"
+    if _comment_only(code):
+        body = "pass"
     if "\t" not in body:
         return body
     out: List[str] = []
@@ -182,6 +185,22 @@ def _prepare(code: str) -> str:
         indent = line[: len(line) - len(stripped)]
         out.append(indent.expandtabs(4) + stripped)
     return "\n".join(out)
+
+
+def _comment_only(code: str) -> bool:
+    """整段只有注释（和空行）。
+
+    判据是「每个非空行都以 ``#`` 开头」—— 这样不可能有跨行字符串把 ``#`` 藏在里面，
+    所以不会误伤 ``x = 1  # 注释`` 或者三引号里的 ``#``。
+    """
+    text = code or ""
+    if not text.strip():
+        return True
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            return False
+    return True
 
 
 #: 语法预检包装的层数（``def _outer():`` + 可选的绑定行 + ``def _f():``），
@@ -224,11 +243,16 @@ def _nonlocal_names(code: str) -> List[str]:
 
 #: 节点里出现这些就是「静默失败」：函数体一行都不会执行，却记成成功。
 def _forbidden_in_node(code: str) -> Optional[str]:
-    """节点里 ``yield`` / ``await`` / ``async def`` → 中文错误消息。
+    """节点里顶层 ``yield`` / ``await`` → 中文错误消息。
 
     **只看节点自己这一层**：节点里再定义一个生成器 / 协程函数是合法的
-    （``def gen(): yield 1`` + ``for x in gen()`` 完全正常），不能连坐。
-    真正会「静默成功但一行没跑」的只有**节点函数本身**变成生成器 / 协程的情况。
+    （``def gen(): yield 1`` + ``for x in gen()``、``async def fetch(): ...`` +
+    ``asyncio.run(fetch())`` 完全正常），不能连坐。真正会「静默成功但一行没跑」的
+    只有**节点函数本身**变成生成器 / 协程的情况 —— 也就是节点体**顶层**出现
+    ``yield`` / ``await``。
+
+    ``def`` / ``async def`` / ``lambda`` / ``class`` 都算**嵌套作用域**，一律不展开
+    （它自己的 yield / await 归它自己）。
     """
     try:
         tree = ast.parse(code or "")
@@ -241,9 +265,7 @@ def _forbidden_in_node(code: str) -> Optional[str]:
             return "节点里不能用 yield / yield from（节点是普通函数，不是生成器）"
         if isinstance(item, ast.Await):
             return "节点里不能用 await（节点是普通函数，不是协程）"
-        if isinstance(item, ast.AsyncFunctionDef):
-            return "节点里不能用 async def（节点是普通函数，不是协程）"
-        if isinstance(item, (ast.FunctionDef, ast.Lambda, ast.ClassDef)):
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue  # 嵌套作用域不展开：它自己的 yield / await 归它自己
         stack.extend(ast.iter_child_nodes(item))
     return None

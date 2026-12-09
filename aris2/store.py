@@ -58,8 +58,20 @@ class ChainStore:
     # ------------------------------------------------------------------ 路径
 
     def path_for(self, chain_id: str) -> Path:
-        """规范化路径：`<root>/<chain_id>.json`。"""
-        return self._root / ("%s%s" % (chain_id, SUFFIX))
+        """规范化路径：`<root>/<chain_id>.json`。
+
+        **纵深防御**：``Chain.validate()`` 已经挡住了能逃出目录的 id，这里再确认一次
+        解析后的父目录确实是本目录 —— 万一有别的调用方绕过了 validate，不会把文件写到外面。
+        """
+        path = self._root / ("%s%s" % (chain_id, SUFFIX))
+        try:
+            if path.resolve().parent != self._root.resolve():
+                raise SchemaError(
+                    "链 id %r 会让文件落到任务链目录之外，已拒绝" % (chain_id,)
+                )
+        except OSError:
+            pass  # 解析不了就按原路径走，后面的读写会自己报错
+        return path
 
     def _iter_files(self) -> List[Path]:
         if not self._root.is_dir():
@@ -72,7 +84,10 @@ class ChainStore:
 
     def _find_path(self, chain_id: str) -> Optional[Path]:
         """按 id 找文件：先试规范化文件名，再扫内容。"""
-        direct = self.path_for(chain_id)
+        try:
+            direct = self.path_for(chain_id)
+        except SchemaError:
+            return None  # 形状不对的 id 不可能对应本目录里的文件
         if direct.is_file():
             return direct
         for p in self._iter_files():

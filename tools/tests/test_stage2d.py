@@ -258,10 +258,25 @@ class ForbiddenNodeSyntaxTest(unittest.TestCase):
         self.assertIsNotNone(got)
         self.assertIn("不能用 await", got)
 
-    def test_check_node_syntax_rejects_async_def(self):
+    def test_check_node_syntax_allows_async_def(self):
+        """``async def`` 是**嵌套函数**，节点自己还是普通函数 —— 必须放行。
+
+        以前这里断言「拒绝」，结果 ``async def fetch(): ...`` + ``asyncio.run(fetch())``
+        这种合法节点被换成 ``raise``，运行时必失败（外部审查复现）。
+        """
         got = check_node_syntax("async def f():\n    pass", "甲")
-        self.assertIsNotNone(got)
-        self.assertIn("不能用 async def", got)
+        self.assertIsNone(got)
+
+    def test_async_def_node_actually_runs(self):
+        c = chain([task("t1", [
+            node("n1", "import asyncio\n"
+                       "async def fetch():\n"
+                       "    return 7\n"
+                       "var.set('值', asyncio.run(fetch()))"),
+        ])])
+        result, _bridge, _bus, runner, _events = run(c)
+        self.assertEqual(result.tasks[0].nodes[0].status, STATUS_OK)
+        self.assertEqual(runner._ns["__vars__"].get("", {}).get("值"), 7)
 
     def test_yield_node_fails_instead_of_silent_ok(self):
         c = chain([task("t1", [
