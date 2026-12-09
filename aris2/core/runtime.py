@@ -36,8 +36,9 @@ from ..models import Chain, iso_to_ts, new_id, now_iso
 from ..store import ChainStore
 from ..version import APP_VERSION, PROTO_VERSION, SCHEMA_VERSION
 from .executor import CHAIN_FAILED, ChainResult, ChainRunner, plan_tasks
+from .logsink import FileSink as _FileSink  # 旧名保留：自测按 _FileSink 导入
 from .scheduler import Scheduler
-from .write_api import ARG_TYPES_BY_CMD, WRITE_COMMANDS, WriteCommandsMixin
+from .write_api import ARG_TYPES_BY_CMD, WRITE_COMMANDS, WriteCommandsMixin, _digest
 
 #: 内存里保留多少条运行历史
 HISTORY_KEEP = 200
@@ -67,53 +68,6 @@ class RunHandle:
             "trigger": self.trigger,
             "started": self.started,
         }
-
-
-class _FileSink:
-    """把日志按天追加到 ``data/logs/aris-YYYYMMDD.log``。
-
-    落盘失败**不能静默**（doc/16 1.2：捕获后至少 ``LOG.warn``）—— 但也不能刷屏，
-    所以同一个 sink 只 warn 一次。
-    """
-
-    def __init__(self, directory: Path, logbus: Optional[LogBus] = None):
-        self._dir = Path(directory)
-        self._lock = threading.Lock()
-        self._day = ""
-        self._path: Optional[Path] = None
-        self._logbus = logbus
-        self._warned = False
-
-    def __call__(self, rec: LogRecord) -> None:
-        day = time.strftime("%Y%m%d", time.localtime(rec.ts))
-        prefix = "".join(
-            "[%s]" % part
-            for part in (rec.chain_id, rec.task_id, rec.node_id) if part
-        )
-        line = "%s %-5s %s%s\n" % (
-            time.strftime("%H:%M:%S", time.localtime(rec.ts)),
-            rec.level.upper(),
-            prefix,
-            rec.msg,
-        )
-        error: Optional[OSError] = None
-        with self._lock:
-            try:
-                if day != self._day or self._path is None:
-                    self._dir.mkdir(parents=True, exist_ok=True)
-                    self._day = day
-                    self._path = self._dir / ("aris-%s.log" % day)
-                with self._path.open("a", encoding="utf-8") as fh:
-                    fh.write(line)
-            except OSError as exc:
-                error = exc
-        # 锁外再 warn：logbus.warn 会回头调本 sink，锁内 warn 会自己把自己锁死。
-        if error is not None and not self._warned:
-            self._warned = True
-            if self._logbus is not None:
-                self._logbus.warn(
-                    "日志落盘失败（之后不再重复报）：%s: %s" % (type(error).__name__, error)
-                )
 
 
 class Runtime(WriteCommandsMixin):
@@ -188,6 +142,8 @@ class Runtime(WriteCommandsMixin):
         # 串行化链文件操作与缓存提交，运行状态不必等磁盘 IO。
         self._chain_io_lock = threading.RLock()
         self._chains: Dict[str, Chain] = {}
+        #: 每条链的**内容**摘要（判断「重扫之后内容真的变了没」用）。只在 ``_chain_io_lock`` 内改。
+        self._content_sig: Dict[str, str] = {}
         self._runs: Dict[str, RunHandle] = {}
         self._progress: Dict[str, dict] = {}
         self._history: Deque[dict] = deque(maxlen=HISTORY_KEEP)
@@ -203,6 +159,10 @@ class Runtime(WriteCommandsMixin):
             self, poll_seconds=float(self.config.get("exec.poll_seconds", 3.0))
         )
         self._log_cancel = self.logbus.subscribe(self._on_log)
+        # 配置加载时的警告（类型被回退、退休键被清掉）以前没人读 —— 记进日志，
+        # 否则「配置写坏了」永远是静默的（外部审查抓到过）。
+        for warning in getattr(self.config, "warnings", ()) or ():
+            self.logbus.warn("配置：%s" % warning)
 
     # ================================================================== 生命周期
 
@@ -251,9 +211,11 @@ class Runtime(WriteCommandsMixin):
 
         真的重载了**且内容确实变了**才推 ``chains_changed`` —— 调度器每 3 秒调一次，
         ``_resolve_chain`` 找不到时还会 ``force=True``，不加这个判断会刷事件。
+        判据是**全内容摘要**（不是 name / rev 那几个字段）：外部编辑器只改一个节点的
+        代码时，那些字段全都不变。
         """
         with self._chain_io_lock:
-            before = self._chains_fingerprint()
+            before = dict(self._content_sig)
             for _ in range(2):
                 sig = self.store.scan_signature()
                 with self._lock:
@@ -267,11 +229,16 @@ class Runtime(WriteCommandsMixin):
                     break
             else:
                 return False  # 外部编辑仍在进行，下次轮询再试
+            after = {cid: _digest(c) for cid, c in chains.items()}
+            self._content_sig = after
         for err in errors:
             self.logbus.error(err)
         self.logbus.info("链列表已刷新：%d 条" % len(chains))
-        if self._chains_fingerprint() != before:
-            self._notify_chains_changed("rescan")
+        changed = sorted(
+            set(before) ^ set(after) | {cid for cid in after if before.get(cid) != after[cid]}
+        )
+        if changed:
+            self._notify_chains_changed("rescan", changed=changed)
         return True
 
     def iter_chains(self) -> List[Chain]:
@@ -290,11 +257,14 @@ class Runtime(WriteCommandsMixin):
 
         失败（校验不过 / 写不进去）时缓存原封不动 —— 内存和磁盘必须一致，
         否则目录指纹没变、``refresh_chains`` 永远不会重载，坏链会一直留在内存里。
+
+        **只想改一两个字段的调用方请用 ``patch_chain()``**（锁内原子读改写）：
+        「锁外拿快照 → 改 → 整份写回」会把别人在这中间保存的内容静默回滚。
         """
         with self._chain_io_lock:
             self._save_locked(chain)
         # 锁外推事件：订阅者再慢也不该堵住链文件 IO。
-        self._notify_chains_changed("save", chain.id)
+        self._notify_chains_changed("save", chain=chain)
 
     def delete_chain(self, chain_id: str) -> bool:
         with self._chain_io_lock:
@@ -303,8 +273,9 @@ class Runtime(WriteCommandsMixin):
                 with self._lock:
                     self._chains.pop(chain_id, None)
                     self._sig = None
+                self._content_sig.pop(chain_id, None)
         if ok:
-            self._notify_chains_changed("delete", chain_id)
+            self._notify_chains_changed("delete", chain_id=chain_id)
         return ok
 
     def get_chain(self, chain_id: str) -> Optional[Chain]:
@@ -653,11 +624,6 @@ class Runtime(WriteCommandsMixin):
                     "命令 %s 的参数 %s 应该是 %s，实际是 %s（%r）"
                     % (cmd, name, want.__name__, type(value).__name__, value),
                 )
-        if cmd in WRITE_COMMANDS and not self._writes_allowed():
-            raise CommandError(
-                "write_disabled",
-                "后端配置 ipc.allow_write=false（只读模式），不接受命令 %s" % cmd,
-            )
         if source:
             ref = args.get("key")
             if ref is None and isinstance(args.get("chain"), dict):
@@ -668,6 +634,13 @@ class Runtime(WriteCommandsMixin):
                 % (cmd, source.get("pid", "?"), source.get("user", "?"),
                    (" 实际对端 pid=%s" % peer) if peer else ""),
                 chain_id=str(ref or ""),
+            )
+        # **先记审计日志再判只读**：只读模式下被拒的写命令也要留痕
+        # （「有人试图在只读模式下改链」不能从日志里消失）。
+        if cmd in WRITE_COMMANDS and not self._writes_allowed():
+            raise CommandError(
+                "write_disabled",
+                "后端配置 ipc.allow_write=false（只读模式），不接受命令 %s" % cmd,
             )
         return getattr(self, method_name)(**args)
 
