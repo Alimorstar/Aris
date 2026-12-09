@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import threading
@@ -82,42 +83,63 @@ class ChainStore:
                 out.append(p)
         return out
 
-    def _find_path(self, chain_id: str) -> Optional[Path]:
-        """按 id 找文件：先试规范化文件名，再扫内容。"""
+    def _find_path(self, chain_id: str, *, for_load: bool = False,
+                   case_insensitive: bool = False) -> Optional[Path]:
+        """按文件内容找 id。规范名只决定优先查哪个文件。"""
         try:
             direct = self.path_for(chain_id)
         except SchemaError:
-            return None  # 形状不对的 id 不可能对应本目录里的文件
-        if direct.is_file():
-            return direct
-        for p in self._iter_files():
+            return None
+        broken = None
+        paths = (direct,) if direct.is_file() else ()
+        for p in itertools.chain(paths, self._other_files(direct)):
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                data = self._read_data(p)
+            except SchemaError:
+                if p == direct:
+                    broken = p
                 continue
-            if isinstance(data, dict) and data.get("id") == chain_id:
+            content_id = data.get("id") if isinstance(data, dict) else None
+            if content_id == chain_id or (case_insensitive and isinstance(content_id, str)
+                                          and content_id.lower() == chain_id.lower()):
                 return p
-        return None
+            if p == direct and not isinstance(content_id, str):
+                broken = p
+        return broken if for_load else None
+
+    def _other_files(self, direct: Path):
+        yield from (path for path in self._iter_files() if path != direct)
 
     # ------------------------------------------------------------------ 读
 
     def exists(self, chain_id: str) -> bool:
-        return self._find_path(chain_id) is not None
+        return self._find_path(chain_id, for_load=True) is not None
 
-    def load_path(self, path: Path) -> Chain:
-        """读一个文件并校验。失败抛 SchemaError / ValidationError。"""
+    def conflicts_with_new_id(self, chain_id: str) -> bool:
+        """新建链时额外检查文件名和大小写冲突。"""
+        try:
+            path = self.path_for(chain_id)
+        except SchemaError:
+            return True
+        return path.exists() or path.is_symlink() or self._find_path(
+            chain_id, case_insensitive=True) is not None
+
+    @staticmethod
+    def _read_data(path: Path):
         try:
             text = Path(path).read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             raise SchemaError("读不了链文件 %s：%s" % (path, exc)) from exc
         if not text.strip():
             raise SchemaError("链文件是空的：%s" % path)
         try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
+            return json.loads(text)
+        except (ValueError, RecursionError) as exc:
             raise SchemaError("链文件 %s 不是合法 JSON：%s" % (path, exc)) from exc
 
-        chain = Chain.from_dict(data, where="链文件 %s" % Path(path).name)
+    def load_path(self, path: Path) -> Chain:
+        """读一个文件并校验。失败抛 SchemaError / ValidationError。"""
+        chain = Chain.from_dict(self._read_data(path), where="链文件 %s" % Path(path).name)
         try:
             chain.validate()
         except ValidationError as exc:
@@ -126,10 +148,13 @@ class ChainStore:
 
     def load(self, chain_id: str) -> Chain:
         """按 id 读一条链。找不到抛 ChainNotFound。"""
-        path = self._find_path(chain_id)
+        path = self._find_path(chain_id, for_load=True)
         if path is None:
             raise ChainNotFound(chain_id)
-        return self.load_path(path)
+        chain = self.load_path(path)
+        if chain.id != chain_id:  # 外部编辑器可能在定位后替换文件
+            raise ChainNotFound(chain_id)
+        return chain
 
     def load_all(self) -> Tuple[Dict[str, Chain], List[str]]:
         """扫整个目录。
@@ -169,20 +194,20 @@ class ChainStore:
         同一条链也不会互相撞掉对方的 tmp 句柄。
         """
         chain.validate()
-        chain.touch()
-        self.ensure()
-
-        target = self._find_path(chain.id) or self.path_for(chain.id)
-        # tmp 名唯一化：pid + uuid4，避免并发保存同一条链共用一个 tmp 文件。
-        tmp = target.with_name(
-            "%s.%d.%s.tmp" % (target.name, os.getpid(), uuid.uuid4().hex)
-        )
-        payload = json.dumps(chain.to_dict(), ensure_ascii=False, indent=2) + "\n"
         with _root_lock(self._root):
+            target = self._find_path(chain.id)
+            if target is None:
+                target = self.path_for(chain.id)
+                if self.conflicts_with_new_id(chain.id):
+                    raise SchemaError("链 id %r 的文件名已占用或与现有 id 大小写冲突" % chain.id)
+            tmp = target.with_name("%s.%d.%s.tmp" % (target.name, os.getpid(), uuid.uuid4().hex))
+            chain.touch()
             try:
+                self.ensure()
+                payload = json.dumps(chain.to_dict(), ensure_ascii=False, indent=2) + "\n"
                 tmp.write_text(payload, encoding="utf-8")
                 os.replace(tmp, target)
-            except OSError as exc:
+            except (OSError, UnicodeError) as exc:
                 if tmp.exists():
                     try:
                         tmp.unlink()

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -43,10 +44,16 @@ from . import authoring
 from .scheduler import compute_next_run
 
 
+def _serialized(chain: Chain) -> str:
+    return json.dumps(chain.to_dict(), sort_keys=True)
+
+
 def _digest(chain: Chain) -> str:
-    """一条链的**全内容**摘要（字段有序，``_extra`` 也算进去）。"""
-    payload = json.dumps(chain.to_dict(), ensure_ascii=False, sort_keys=True)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    """一条链的全内容摘要（含未知字段，不依赖字典顺序）。"""
+    return hashlib.sha1(_serialized(chain).encode("ascii")).hexdigest()
+
+
+_patch_context = threading.local()
 
 #: 会改磁盘的命令。``ipc.allow_write=false`` 时一律拒绝（只读模式）。
 WRITE_COMMANDS = frozenset({"create_chain", "update_chain", "delete_chain"})
@@ -58,7 +65,6 @@ ARG_TYPES_BY_CMD: Dict[str, Dict[str, type]] = {
     "update_chain": {"chain": dict, "expected_updated_at": str, "expected_rev": int},
     "validate_chain": {"chain": dict},
     "check_code": {"code": str, "kind": str, "label": str},
-    "delete_chain": {"key": str},
 }
 
 
@@ -110,33 +116,27 @@ class WriteCommandsMixin:
             data["changed"] = list(changed)
         self.emit_event("chains_changed", data)
 
-    def _chains_fingerprint(self) -> Dict[str, str]:
-        """缓存里每条链的**内容**摘要（不看 mtime）。
-
-        用来判断「重扫之后内容真的变了没」。必须是**全内容**摘要：外部编辑器只改一个
-        节点的代码时，name / rev / updated_at / next_run 全都不变，只看这几个字段会漏推事件
-        （外部审查抓到过）。
-        """
-        with self._lock:
-            return {cid: _digest(c) for cid, c in self._chains.items()}
-
     def _writes_allowed(self) -> bool:
         """写命令放不放行。**类型写坏时按只读处理（fail-closed）**。
 
         ``Config._sanitize`` 会把类型不对的值回退成默认值 ``True``，对安全开关来说那是
-        fail-open —— 所以这里查 ``config.reverted``：只要 ``ipc.allow_write`` 被回退过，
+        fail-open —— 所以这里查 ``config.reverted``：``ipc`` 或开关本身被回退过，
         就当只读，并记一条 warn。
         """
-        if "ipc.allow_write" in getattr(self.config, "reverted", ()):
+        if {"ipc", "ipc.allow_write"}.intersection(getattr(self.config, "reverted", ())):
             if not getattr(self, "_allow_write_warned", False):
                 self._allow_write_warned = True
                 self.logbus.warn(
-                    "ipc.allow_write 的值类型不对，已被回退成默认值 —— "
+                    "ipc 或 ipc.allow_write 的类型不对，已被回退成默认值 —— "
                     "按只读处理（不放行写命令），请把它改回 true / false"
                 )
             return False
         value = self.config.get("ipc.allow_write", True)
         return value if isinstance(value, bool) else False
+
+    def _check_not_mutating(self) -> None:
+        if getattr(_patch_context, "active", False):
+            raise RuntimeError("patch_chain mutator 不得调用 Runtime 链写入口")
 
     def patch_chain(self, chain_id: str, mutator: Any) -> Optional[Chain]:
         """**锁内原子读改写**：读磁盘 → ``mutator(chain)`` → 写盘 → 换缓存。
@@ -148,14 +148,23 @@ class WriteCommandsMixin:
         - ``mutator`` 返回 ``False`` = 「不用改」，不写盘（避免 ``rev`` 无谓 +1）；
         - 链在磁盘上已经不在了 → 返回 ``None``，什么都不写；
         - ``mutator`` 抛异常 → 原样抛出，磁盘和缓存都不动。
+        - mutator 只改传入的链，不得重入 Runtime 链写入口或等待其他写线程。
         """
+        self._check_not_mutating()
         with self._chain_io_lock:
             try:
                 chain = self.store.load(chain_id)
             except ChainNotFound:
                 return None
-            before = chain.to_dict()
-            if mutator(chain) is False or chain.to_dict() == before:
+            before = _serialized(chain)
+            authority = chain.id, chain.rev, chain.created_at, chain.schema
+            _patch_context.active = True
+            try:
+                decision = mutator(chain)
+            finally:
+                _patch_context.active = False
+            chain.id, chain.rev, chain.created_at, chain.schema = authority
+            if decision is False or _serialized(chain) == before:
                 return chain
             self._save_locked(chain)
         # 锁外推事件
@@ -217,11 +226,12 @@ class WriteCommandsMixin:
     # ------------------------------------------------------------------ 命令
 
     def _cmd_create_chain(self, chain: dict) -> dict:
+        self._check_not_mutating()
         data = authoring.fill_ids(chain)
         obj = self._build_chain(data)
         obj.rev = 0  # 新链的修订号从 0 开始，落盘时 touch() 加到 1
         with self._chain_io_lock:
-            if self.store.exists(obj.id):
+            if self.store.conflicts_with_new_id(obj.id):
                 raise CommandError(
                     "chain_exists",
                     "已经有一条 id 为 %s 的链了 —— 新建时别复用已有 id（留空让后端生成）"
@@ -242,6 +252,7 @@ class WriteCommandsMixin:
 
     def _cmd_update_chain(self, chain: dict, expected_updated_at: Optional[str] = None,
                           expected_rev: Optional[int] = None) -> dict:
+        self._check_not_mutating()
         # **先看原始入参**有没有 id：fill_ids 会把空 id 补成新的，
         # 补完再查就永远查不出「没给 id」，会一路走到 chain_not_found，误导人。
         raw_id = chain.get("id") if isinstance(chain, dict) else None
@@ -290,21 +301,22 @@ class WriteCommandsMixin:
         }
 
     def _cmd_delete_chain(self, key: str) -> dict:
+        self._check_not_mutating()
         target = self._resolve_chain(key)
         with self._lock:
             running = target.id in self._runs
         if not self.delete_chain(target.id):
-            if self.store.exists(target.id):
-                raise CommandError(
-                    "delete_failed",
-                    "删不掉链 %s：送回收站失败，文件还在（宁可留着也不静默永久删除）"
-                    % target.label,
-                )
-            # 文件已经不在了（被别人删了）：把缓存也清掉，当成删成功。
-            with self._lock:
-                self._chains.pop(target.id, None)
-                self._sig = None
-            self._content_sig.pop(target.id, None)
+            with self._chain_io_lock:
+                if self.store.exists(target.id):
+                    raise CommandError(
+                        "delete_failed",
+                        "删不掉链 %s：文件仍在（不会静默永久删除）" % target.label,
+                    )
+                # 已被外部删除：在同一 I/O 临界区确认和清理，不能抹掉后来创建的缓存。
+                with self._lock:
+                    self._chains.pop(target.id, None)
+                    self._sig = None
+                self._content_sig.pop(target.id, None)
             self._notify_chains_changed("delete", chain_id=target.id)
         self.logbus.info(
             "已删除链 %s（%s）%s"

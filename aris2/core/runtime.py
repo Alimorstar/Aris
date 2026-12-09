@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import threading
 import time
@@ -261,12 +262,14 @@ class Runtime(WriteCommandsMixin):
         **只想改一两个字段的调用方请用 ``patch_chain()``**（锁内原子读改写）：
         「锁外拿快照 → 改 → 整份写回」会把别人在这中间保存的内容静默回滚。
         """
+        self._check_not_mutating()
         with self._chain_io_lock:
             self._save_locked(chain)
         # 锁外推事件：订阅者再慢也不该堵住链文件 IO。
         self._notify_chains_changed("save", chain=chain)
 
     def delete_chain(self, chain_id: str) -> bool:
+        self._check_not_mutating()
         with self._chain_io_lock:
             ok = self.store.delete(chain_id)
             if ok:
@@ -331,7 +334,7 @@ class Runtime(WriteCommandsMixin):
             subs = list(self._subs)
         for cb in subs:
             try:
-                cb(name, data)
+                cb(name, copy.deepcopy(data) if name == "chains_changed" else data)
             except Exception as exc:  # noqa: BLE001 —— 订阅者的问题不影响后端
                 self.logbus.warn("事件订阅回调出错：%s: %s" % (type(exc).__name__, exc))
 
@@ -410,15 +413,12 @@ class Runtime(WriteCommandsMixin):
         # ``plan_tasks`` 里 ``chain.find_task`` 抛的是 TaskNotFound / ValidationError，
         # 不是 CommandError —— 不接住的话会一路冒到 IPC 层被兜成 ``internal``
         # （那是「后端内部出错」的语义），``bad_start`` 永远不生效。
-        if start_node is not None:
-            self._check_node_name_not_ambiguous(snapshot, start_node)
         try:
             plan_tasks(snapshot, start_task, start_node)
         except (TaskNotFound, NodeNotFound, ValidationError) as exc:
             raise CommandError("bad_start", str(exc)) from exc
 
         run_id = reservation.run_id
-        stop_event = reservation.stop_event
         handle = reservation
         thread = threading.Thread(
             target=self._run_thread,
@@ -431,54 +431,39 @@ class Runtime(WriteCommandsMixin):
         thread.start()
         return handle.to_dict()
 
-    def _check_node_name_not_ambiguous(self, chain: Chain, start_node: str) -> None:
-        """``plan_tasks`` 找节点时把「名字有多个匹配」的 ValidationError 和「找不到」一起
-        ``continue`` 吞掉，最后只报 ``node_not_found`` —— 真因（歧义）丢了。
-
-        这里按同样的顺序先自己解析一遍：只有当**所有任务都没命中**、而其中某个任务
-        是因为名字歧义才没命中时，才把歧义原样报出来（否则以 ``plan_tasks`` 的结果为准，
-        ``node_not_found`` / ``node_not_exposed`` 语义不变）。
-        """
-        ambiguity: Optional[ValidationError] = None
-        for t in chain.tasks:
-            try:
-                t.find_node(start_node)
-            except NodeNotFound:
-                continue
-            except ValidationError as exc:
-                ambiguity = exc
-                continue
-            return  # 有任务命中了，交给 plan_tasks 走正常流程
-        if ambiguity is not None:
-            raise CommandError("bad_start", str(ambiguity))
-
     def _run_thread(self, snapshot: Chain, handle: RunHandle,
                     start_task: Optional[str], start_node: Optional[str]) -> None:
-        result: ChainResult
         try:
-            runner = ChainRunner(
-                chain=snapshot,
-                bridge=self,
-                logbus=self.logbus,
-                run_id=handle.run_id,
-                trigger=handle.trigger,
-                start_task=start_task,
-                start_node=start_node,
-                stop_event=handle.stop_event,
-                artifacts_dir=cfgmod.artifacts_dir(),
-                emit_event=self.emit_event,
-                node_grace=float(self.config.get("exec.node_grace_seconds", 3.0)),
-            )
-            result = runner.run()
-        except CommandError as exc:
-            result = self._failed_result(snapshot, handle, exc.message)
-        except Exception as exc:  # noqa: BLE001 —— 跑崩了也要落历史、不能静默
-            self.logbus.error(
-                "运行 %s 异常：%s: %s" % (handle.run_id, type(exc).__name__, exc),
-                chain_id=snapshot.id,
-            )
-            result = self._failed_result(snapshot, handle, "%s: %s" % (type(exc).__name__, exc))
-        self._finish_run(snapshot, handle, result)
+            result: ChainResult
+            try:
+                runner = ChainRunner(
+                    chain=snapshot,
+                    bridge=self,
+                    logbus=self.logbus,
+                    run_id=handle.run_id,
+                    trigger=handle.trigger,
+                    start_task=start_task,
+                    start_node=start_node,
+                    stop_event=handle.stop_event,
+                    artifacts_dir=cfgmod.artifacts_dir(),
+                    emit_event=self.emit_event,
+                    node_grace=float(self.config.get("exec.node_grace_seconds", 3.0)),
+                )
+                result = runner.run()
+            except CommandError as exc:
+                result = self._failed_result(snapshot, handle, exc.message)
+            except Exception as exc:  # noqa: BLE001 —— 跑崩了也要落历史、不能静默
+                self.logbus.error(
+                    "运行 %s 异常：%s: %s" % (handle.run_id, type(exc).__name__, exc),
+                    chain_id=snapshot.id,
+                )
+                result = self._failed_result(snapshot, handle, "%s: %s" % (type(exc).__name__, exc))
+            self._finish_run(snapshot, handle, result)
+        finally:
+            with self._lock:
+                if self._runs.get(snapshot.id) is handle:
+                    self._runs.pop(snapshot.id, None)
+                    self._progress.pop(snapshot.id, None)
 
     def _failed_result(self, snapshot: Chain, handle: RunHandle, error: str) -> ChainResult:
         return ChainResult(
@@ -511,13 +496,10 @@ class Runtime(WriteCommandsMixin):
                 "维护 next_run 失败：%s: %s" % (type(exc).__name__, exc), chain_id=snapshot.id
             )
         self.emit_event("run", dict(handle.to_dict(), state="finished", status=result.status))
-        with self._lock:
-            self._runs.pop(snapshot.id, None)
-            self._progress.pop(snapshot.id, None)
 
     def _append_history_file(self, chain_id: str, record: dict) -> None:
-        directory = cfgmod.history_dir()
         try:
+            directory = cfgmod.history_dir()
             directory.mkdir(parents=True, exist_ok=True)
             path = directory / ("%s.jsonl" % chain_id)
             with path.open("a", encoding="utf-8") as fh:

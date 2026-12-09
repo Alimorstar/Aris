@@ -140,6 +140,11 @@ def check_id_shape(value: str, where: str) -> None:
     if value != value.strip() or value.endswith("."):
         raise ValidationError("%s 的 id %r 首尾有空白或以点结尾（Windows 会悄悄改掉文件名）"
                               % (where, value))
+    stem = value.split(".", 1)[0].rstrip(" ").upper()
+    if stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} or (
+        len(stem) == 4 and stem[:3] in {"COM", "LPT"} and stem[3] in "123456789¹²³"
+    ):
+        raise ValidationError("%s 的 id %r 使用了 Windows 设备保留名" % (where, value))
 
 
 def _get_str(d: dict, key: str, where: str, default: Optional[str] = None,

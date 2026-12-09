@@ -183,24 +183,22 @@ class Scheduler:
         走 ``patch_chain``（锁内原子读改写）：``chain`` 是调用方手里的快照，
         直接改它再整份写回，会把「拿到快照之后」别人保存的内容静默回滚。
         """
-        if chain.next_run is not None:
-            return False
-        if chain.schedule.mode == MODE_MANUAL:
-            return False
-        nxt = compute_next_run(chain.schedule, now if now is not None else time.time())
-        if nxt is None:
-            return False
-        changed = []
+        stamp = now if now is not None else time.time()
+        changed = False
 
         def _apply(current: Chain) -> bool:
+            nonlocal changed
             if current.next_run is not None:
                 return False  # 期间别人已经补上了，别覆盖
+            nxt = compute_next_run(current.schedule, stamp)
+            if nxt is None:
+                return False
             current.next_run = nxt
-            changed.append(True)
+            changed = True
             return True
 
         self._rt.patch_chain(chain.id, _apply)
-        return bool(changed)
+        return changed
 
     def apply_after_run(self, chain_id: str, result: Any) -> None:
         """一次运行结束后维护 next_run。

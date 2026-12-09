@@ -168,13 +168,12 @@ class ChainApi:
         else:
             iso = ts_to_iso(iso_to_ts(str(at)))
 
-        self._state["requested_next_run"] = iso
-
         def _apply(chain: Chain) -> None:
             chain.next_run = iso
 
-        # 同样走原子读改写：锁外拿快照再整份写回会回滚别人刚存的内容。
-        self._bridge.patch_chain(self._snapshot.id, _apply)
+        # 写成功（包括已有同值无需重写）后，才让收尾尊重这次排期。
+        if self._bridge.patch_chain(self._snapshot.id, _apply) is not None:
+            self._state["requested_next_run"] = iso
         return iso or ""
 
     # ------------------------------------------------------------------ 临时链
