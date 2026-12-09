@@ -172,8 +172,13 @@ def _type_ok(value: Any, sample: Any) -> bool:
     return True
 
 
-def _sanitize(cfg: Dict[str, Any], defaults: Dict[str, Any], path: str = "") -> List[str]:
-    """按默认值的类型校验。类型不对就回退到默认值并记一条警告（不崩）。"""
+def _sanitize(cfg: Dict[str, Any], defaults: Dict[str, Any], path: str = "",
+              reverted: Optional[List[str]] = None) -> List[str]:
+    """按默认值的类型校验。类型不对就回退到默认值并记一条警告（不崩）。
+
+    ``reverted`` 收集「被回退的键路径」—— 像 ``ipc.allow_write`` 这种**安全开关**
+    不能因为写错类型就静默回到默认值（那是 fail-open），调用方要能知道它被回退过。
+    """
     warns: List[str] = []
     for key, sample in defaults.items():
         if key not in cfg:
@@ -184,13 +189,17 @@ def _sanitize(cfg: Dict[str, Any], defaults: Dict[str, Any], path: str = "") -> 
             if not isinstance(value, dict):
                 warns.append("%s 应该是对象，实际是 %s，已回退默认值" % (here, type(value).__name__))
                 cfg[key] = json.loads(json.dumps(sample))
+                if reverted is not None:
+                    reverted.append(here)
             else:
-                warns.extend(_sanitize(value, sample, here))
+                warns.extend(_sanitize(value, sample, here, reverted))
             continue
         if not _type_ok(value, sample):
             warns.append("%s 类型不对（应为 %s，实际 %s），已回退默认值"
                          % (here, type(sample).__name__, type(value).__name__))
             cfg[key] = sample
+            if reverted is not None:
+                reverted.append(here)
     return warns
 
 
@@ -205,6 +214,8 @@ class Config:
         )
         self._path: Path = path or config_path()
         self.warnings: List[str] = []
+        #: 加载时因为类型不对被回退到默认值的键路径（安全开关要靠它 fail-closed）
+        self.reverted: List[str] = []
 
     # ------------------------------------------------------------------ 读写
 
@@ -231,7 +242,9 @@ class Config:
         removed = drop_retired_keys(cfg._data)
         if removed:
             cfg.warnings.append("已清理退休配置键：%s" % ", ".join(removed))
-        cfg.warnings.extend(_sanitize(cfg._data, DEFAULTS))
+        reverted: List[str] = []
+        cfg.warnings.extend(_sanitize(cfg._data, DEFAULTS, reverted=reverted))
+        cfg.reverted = reverted
         return cfg
 
     def save(self) -> None:

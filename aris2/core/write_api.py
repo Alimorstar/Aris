@@ -32,13 +32,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from ..errors import ChainNotFound, CommandError, SchemaError, ValidationError
 from ..models import MODE_MANUAL, Chain
 from . import authoring
 from .scheduler import compute_next_run
+
+
+def _digest(chain: Chain) -> str:
+    """一条链的**全内容**摘要（字段有序，``_extra`` 也算进去）。"""
+    payload = json.dumps(chain.to_dict(), ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 #: 会改磁盘的命令。``ipc.allow_write=false`` 时一律拒绝（只读模式）。
 WRITE_COMMANDS = frozenset({"create_chain", "update_chain", "delete_chain"})
@@ -79,28 +87,90 @@ class WriteCommandsMixin:
             unchanged = tuple(item for item in before if item[0] != path.name) == tuple(
                 item for item in after if item[0] != path.name)
             self._sig = after if self._sig == before and unchanged else None
+        self._content_sig[chain.id] = _digest(chain)
 
-    def _notify_chains_changed(self, reason: str, chain_id: Optional[str] = None) -> None:
+    def _notify_chains_changed(self, reason: str, chain: Optional[Chain] = None,
+                               chain_id: Optional[str] = None,
+                               changed: Optional[List[str]] = None) -> None:
         """推 ``chains_changed`` 事件。**必须在释放 ``_chain_io_lock`` 之后调** ——
-        订阅者再慢也不该把链文件 IO 堵住。"""
-        self.emit_event(
-            "chains_changed", {"reason": reason, "chain_id": chain_id, "ts": time.time()}
-        )
+        订阅者再慢也不该把链文件 IO 堵住。
 
-    def _chains_fingerprint(self) -> tuple:
-        """缓存内容的指纹（不看 mtime）。用来判断「重扫之后内容真的变了没」。"""
+        带 ``rev`` / ``updated_at``：前端靠它判断「这条事件是不是我自己刚存的那次」，
+        不用重新拉一遍。``changed`` 只在 ``rescan`` 时给（外部改动的链 id 列表）。
+        """
+        data: Dict[str, Any] = {
+            "reason": reason,
+            "chain_id": chain.id if chain is not None else chain_id,
+            "ts": time.time(),
+        }
+        if chain is not None:
+            data["rev"] = chain.rev
+            data["updated_at"] = chain.updated_at
+        if changed:
+            data["changed"] = list(changed)
+        self.emit_event("chains_changed", data)
+
+    def _chains_fingerprint(self) -> Dict[str, str]:
+        """缓存里每条链的**内容**摘要（不看 mtime）。
+
+        用来判断「重扫之后内容真的变了没」。必须是**全内容**摘要：外部编辑器只改一个
+        节点的代码时，name / rev / updated_at / next_run 全都不变，只看这几个字段会漏推事件
+        （外部审查抓到过）。
+        """
         with self._lock:
-            return tuple(sorted(
-                (c.id, c.rev, c.updated_at, c.name, c.enabled, c.next_run, len(c.tasks))
-                for c in self._chains.values()
-            ))
+            return {cid: _digest(c) for cid, c in self._chains.items()}
 
     def _writes_allowed(self) -> bool:
-        return bool(self.config.get("ipc.allow_write", True))
+        """写命令放不放行。**类型写坏时按只读处理（fail-closed）**。
+
+        ``Config._sanitize`` 会把类型不对的值回退成默认值 ``True``，对安全开关来说那是
+        fail-open —— 所以这里查 ``config.reverted``：只要 ``ipc.allow_write`` 被回退过，
+        就当只读，并记一条 warn。
+        """
+        if "ipc.allow_write" in getattr(self.config, "reverted", ()):
+            if not getattr(self, "_allow_write_warned", False):
+                self._allow_write_warned = True
+                self.logbus.warn(
+                    "ipc.allow_write 的值类型不对，已被回退成默认值 —— "
+                    "按只读处理（不放行写命令），请把它改回 true / false"
+                )
+            return False
+        value = self.config.get("ipc.allow_write", True)
+        return value if isinstance(value, bool) else False
+
+    def patch_chain(self, chain_id: str, mutator: Any) -> Optional[Chain]:
+        """**锁内原子读改写**：读磁盘 → ``mutator(chain)`` → 写盘 → 换缓存。
+
+        「锁外读一份快照 → 改 → 整份写回」会把别人在这中间保存的内容**静默回滚**
+        （调度器收尾、节点 ``chain.update()`` / ``set_next_run()`` 都踩过）。
+        所有「只想改一两个字段」的路径都必须走这里。
+
+        - ``mutator`` 返回 ``False`` = 「不用改」，不写盘（避免 ``rev`` 无谓 +1）；
+        - 链在磁盘上已经不在了 → 返回 ``None``，什么都不写；
+        - ``mutator`` 抛异常 → 原样抛出，磁盘和缓存都不动。
+        """
+        with self._chain_io_lock:
+            try:
+                chain = self.store.load(chain_id)
+            except ChainNotFound:
+                return None
+            before = chain.to_dict()
+            if mutator(chain) is False or chain.to_dict() == before:
+                return chain
+            self._save_locked(chain)
+        # 锁外推事件
+        self._notify_chains_changed("save", chain=chain)
+        return chain
 
     @staticmethod
     def _build_chain(data: Any) -> Chain:
-        """JSON → 校验过的 ``Chain``。结构错抛 ``CommandError("invalid_chain")``。"""
+        """JSON → 校验过的 ``Chain``。结构错抛 ``CommandError("invalid_chain")``。
+
+        剥掉 ``running``：那是 ``get_chain`` 顺手塞进返回值的**传输字段**，前端按
+        「整份提交」把它原样提交回来，就会被当成未知键写进链文件（``_extra``）。
+        """
+        if isinstance(data, dict) and "running" in data:
+            data = {k: v for k, v in data.items() if k != "running"}
         try:
             obj = Chain.from_dict(data, "chain")
             obj.validate()
@@ -160,9 +230,13 @@ class WriteCommandsMixin:
             # 非 manual 又没给 next_run：现在就补一个，否则要等后端重启才排得上。
             if obj.next_run is None and obj.schedule.mode != MODE_MANUAL:
                 obj.next_run = compute_next_run(obj.schedule, time.time())
-            self._save_locked(obj)
+            try:
+                self._save_locked(obj)
+            except SchemaError as exc:
+                # 落盘失败是 IO 问题（磁盘满 / 被占用 / id 形状的兜底拦截），不是「链不合法」
+                raise CommandError("save_failed", "写不进链文件：%s" % exc) from exc
         report = authoring.inspect_chain(obj.to_dict())
-        self._notify_chains_changed("create", obj.id)
+        self._notify_chains_changed("create", chain=obj)
         self.logbus.info("新建链 %s（%s）" % (obj.label, obj.id), chain_id=obj.id)
         return {"chain": obj.to_dict(), "validation": report, "running": None}
 
@@ -188,12 +262,22 @@ class WriteCommandsMixin:
                 ) from exc
             self._check_expected(current, expected_updated_at, expected_rev)
             self._apply_next_run_rule(current, obj)
-            self._save_locked(obj)
+            # **服务端权威字段**：rev / created_at / schema 以磁盘为准。
+            # 客户端提交的 rev 只用来做乐观锁比对，绝不能决定落盘后的值 ——
+            # 否则不带 rev 就把修订号打回 1、带上 9999 就跳到 10000，乐观锁形同虚设。
+            obj.rev = current.rev
+            obj.created_at = current.created_at
+            obj.schema = current.schema
+            try:
+                self._save_locked(obj)
+            except SchemaError as exc:
+                # 落盘失败是 IO 问题（磁盘满 / 被占用 / id 形状的兜底拦截），不是「链不合法」
+                raise CommandError("save_failed", "写不进链文件：%s" % exc) from exc
 
         report = authoring.inspect_chain(obj.to_dict())
         with self._lock:
             handle = self._runs.get(obj.id)
-        self._notify_chains_changed("update", obj.id)
+        self._notify_chains_changed("update", chain=obj)
         self.logbus.info(
             "已保存链 %s（%s）%s"
             % (obj.label, obj.id, "；它正在运行，改动下次生效" if handle else ""),
@@ -220,7 +304,8 @@ class WriteCommandsMixin:
             with self._lock:
                 self._chains.pop(target.id, None)
                 self._sig = None
-            self._notify_chains_changed("delete", target.id)
+            self._content_sig.pop(target.id, None)
+            self._notify_chains_changed("delete", chain_id=target.id)
         self.logbus.info(
             "已删除链 %s（%s）%s"
             % (target.label, target.id, "；它正在运行，本次运行照跑完" if running else ""),

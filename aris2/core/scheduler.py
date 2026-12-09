@@ -178,7 +178,11 @@ class Scheduler:
     # ------------------------------------------------------------------ next_run 维护
 
     def ensure_next_run(self, chain: Chain, now: Optional[float] = None) -> bool:
-        """链没有 next_run 且不是 manual → 按 mode 算一个并写回。返回有没有改。"""
+        """链没有 next_run 且不是 manual → 按 mode 算一个并写回。返回有没有改。
+
+        走 ``patch_chain``（锁内原子读改写）：``chain`` 是调用方手里的快照，
+        直接改它再整份写回，会把「拿到快照之后」别人保存的内容静默回滚。
+        """
         if chain.next_run is not None:
             return False
         if chain.schedule.mode == MODE_MANUAL:
@@ -186,30 +190,40 @@ class Scheduler:
         nxt = compute_next_run(chain.schedule, now if now is not None else time.time())
         if nxt is None:
             return False
-        chain.next_run = nxt
-        self._rt.save_chain(chain)
-        return True
+        changed = []
+
+        def _apply(current: Chain) -> bool:
+            if current.next_run is not None:
+                return False  # 期间别人已经补上了，别覆盖
+            current.next_run = nxt
+            changed.append(True)
+            return True
+
+        self._rt.patch_chain(chain.id, _apply)
+        return bool(changed)
 
     def apply_after_run(self, chain_id: str, result: Any) -> None:
         """一次运行结束后维护 next_run。
 
         节点调过 ``chain.set_next_run()`` 就尊重它（决策 33）；否则按 mode 算。
+
+        **整段在锁内读改写**：以前是「锁外 ``store.load`` → 算 → ``save_chain`` 整份写回」，
+        前端正好在这中间保存的话，链会被静默回滚成旧内容、而 ``rev`` 照样 +1
+        （前端下次 ``expected_rev`` 通过，完全察觉不到）—— 外部审查复现过。
         """
         if getattr(result, "next_run_touched", False):
             return  # 节点显式指定了，不覆盖
 
-        try:
-            chain = self._rt.store.load(chain_id)
-        except ChainNotFound:
-            # 轮询尚未看到的手工删除也应保留，不用缓存重建文件。
-            return
+        def _apply(chain: Chain) -> bool:
+            nxt = compute_next_run(
+                chain.schedule,
+                time.time(),
+                base=getattr(result, "started", None),
+            )
+            if chain.next_run == nxt:
+                return False
+            chain.next_run = nxt
+            return True
 
-        nxt = compute_next_run(
-            chain.schedule,
-            time.time(),
-            base=getattr(result, "started", None),
-        )
-        if chain.next_run == nxt:
-            return
-        chain.next_run = nxt
-        self._rt.save_chain(chain)
+        # 链已经不在磁盘上（被删了）→ patch_chain 返回 None，什么都不写。
+        self._rt.patch_chain(chain_id, _apply)

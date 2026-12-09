@@ -70,6 +70,19 @@ class ChainBridge:
     def get_chain(self, chain_id: str) -> Optional[Chain]:
         raise NotImplementedError
 
+    def patch_chain(self, chain_id: str, mutator: Any) -> Optional[Chain]:
+        """读 → 改 → 写，**必须原子**。runtime 覆盖成锁内版本；自测的假桥接用这个默认实现。
+
+        ``mutator(chain)`` 返回 ``False`` 表示「不用改」，不写盘；链不在了返回 ``None``。
+        """
+        chain = self.get_chain(chain_id)
+        if chain is None:
+            return None
+        if mutator(chain) is False:
+            return chain
+        self.save_chain(chain)
+        return chain
+
     def list_chains(self) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
@@ -96,10 +109,9 @@ class ChainApi:
         允许的字段见 ``UPDATABLE_FIELDS``。未知字段直接报错 ——
         静默忽略会让人以为改成功了。
 
-        **在一份深拷贝上改，校验通过才落盘** —— ``bridge.get_chain()`` 给的是缓存里
-        那个对象本身，就地改它再 ``save_chain`` 的话，一旦 ``validate()`` 抛错，
-        磁盘没写、内存缓存却已经是坏链，而且目录指纹没变，``refresh_chains`` 永远不会
-        重载它（内存与磁盘永久不一致）。
+        **走 ``bridge.patch_chain()``（锁内原子读改写）**，不是在快照上改完再整份写回：
+        后者会把「读盘之后、写盘之前」别人保存的内容（前端存盘、外部编辑器、调度器）
+        整份静默回滚 —— 外部审查复现过。
         """
         unknown = [k for k in fields if k not in UPDATABLE_FIELDS]
         if unknown:
@@ -108,37 +120,36 @@ class ChainApi:
                 % (", ".join(sorted(unknown)), ", ".join(UPDATABLE_FIELDS))
             )
 
-        current = self._bridge.get_chain(self._snapshot.id)
-        if current is None:
+        def _apply(chain: Chain) -> None:
+            if "name" in fields:
+                chain.name = str(fields["name"])
+            if "enabled" in fields:
+                if not isinstance(fields["enabled"], bool):
+                    raise ValueError("chain.update(enabled=...) 应该是布尔值")
+                chain.enabled = fields["enabled"]
+            if "next_run" in fields:
+                value = fields["next_run"]
+                chain.next_run = None if value is None else ts_to_iso(iso_to_ts(str(value)))
+            if "schedule" in fields:
+                chain.schedule = Schedule.from_dict(
+                    fields["schedule"], "chain.update(schedule)"
+                )
+            if "tasks" in fields:
+                raw = fields["tasks"]
+                if not isinstance(raw, list):
+                    raise ValueError("chain.update(tasks=...) 应该是数组")
+                chain.tasks = [
+                    Task.from_dict(t, "chain.update(tasks[%d])" % i)
+                    for i, t in enumerate(raw)
+                ]
+
+        patched = self._bridge.patch_chain(self._snapshot.id, _apply)
+        if patched is None:
             raise ValidationError(
                 "链 %s 在磁盘上已经不存在了，无法 update（本次运行仍按内存快照继续）"
                 % self._snapshot.label
             )
-        # 深拷贝：改坏了也只是这份副本，缓存里的原对象一个字段都不动。
-        chain = copy.deepcopy(current)
-
-        if "name" in fields:
-            chain.name = str(fields["name"])
-        if "enabled" in fields:
-            if not isinstance(fields["enabled"], bool):
-                raise ValueError("chain.update(enabled=...) 应该是布尔值")
-            chain.enabled = fields["enabled"]
-        if "next_run" in fields:
-            value = fields["next_run"]
-            chain.next_run = None if value is None else ts_to_iso(iso_to_ts(str(value)))
-        if "schedule" in fields:
-            chain.schedule = Schedule.from_dict(fields["schedule"], "chain.update(schedule)")
-        if "tasks" in fields:
-            raw = fields["tasks"]
-            if not isinstance(raw, list):
-                raise ValueError("chain.update(tasks=...) 应该是数组")
-            chain.tasks = [
-                Task.from_dict(t, "chain.update(tasks[%d])" % i)
-                for i, t in enumerate(raw)
-            ]
-
-        self._bridge.save_chain(chain)
-        return {"id": chain.id, "name": chain.name, "next_run": chain.next_run}
+        return {"id": patched.id, "name": patched.name, "next_run": patched.next_run}
 
     def set_next_run(self, at: Any) -> str:
         """设置下次运行时间。
@@ -158,12 +169,12 @@ class ChainApi:
             iso = ts_to_iso(iso_to_ts(str(at)))
 
         self._state["requested_next_run"] = iso
-        current = self._bridge.get_chain(self._snapshot.id)
-        if current is not None:
-            # 同样在深拷贝上改：save_chain 失败时不该把 bridge 的缓存改脏。
-            chain = copy.deepcopy(current)
+
+        def _apply(chain: Chain) -> None:
             chain.next_run = iso
-            self._bridge.save_chain(chain)
+
+        # 同样走原子读改写：锁外拿快照再整份写回会回滚别人刚存的内容。
+        self._bridge.patch_chain(self._snapshot.id, _apply)
         return iso or ""
 
     # ------------------------------------------------------------------ 临时链
