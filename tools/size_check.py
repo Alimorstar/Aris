@@ -125,8 +125,14 @@ def check(paths: list[Path]) -> tuple[list[str], list[str], list[str]]:
 
         enforced = rel.startswith(ENFORCE_PREFIXES)
 
-        if size > HARD and not enforced:
-            warn.append("  %-52s %8s  超过 48 KB（1.0 历史代码，不阻止提交）" % (rel, _fmt(size)))
+        if not enforced:
+            # 非 aris2/ 代码（1.0 遗留、ui/ 前端、工具脚本）只提醒，永不阻止
+            if size > HARD:
+                warn.append("  %-52s %8s  超过 48 KB（非 aris2/ 代码，不阻止提交）" % (rel, _fmt(size)))
+            elif size > WARN:
+                warn.append("  %-52s %8s  超过 40 KB（非 aris2/ 代码，不阻止提交）" % (rel, _fmt(size)))
+            elif size > SOFT:
+                soft.append("  %-52s %8s  超过 32 KB（非 aris2/ 代码，仅提醒）" % (rel, _fmt(size)))
         elif size > HARD:
             hard.append("  %-52s %8s  超过 48 KB，必须先拆" % (rel, _fmt(size)))
         elif size > WARN:

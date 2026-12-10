@@ -9,7 +9,7 @@
 
 ---
 
-## 当前状态：后端 + CLI + MCP + 写命令已完成，前端未做
+## 当前状态：后端完成，前端四份并行方案待选型
 
 | 部分 | 状态 |
 | --- | --- |
@@ -23,10 +23,10 @@
 | 启动时自动提权（只有 daemon；CLI / MCP 不提） | ✅ 完成 |
 | 写命令（`create_chain` / `update_chain` / `delete_chain` / `validate_chain` / `check_code`） | ✅ 完成 —— 前端存链用；MCP 仍只读 |
 | 链文件变化通知（`chains_changed` 事件）+ 乐观锁（`rev`） | ✅ 完成 |
-| **前端（Tauri 2）** | ⬜ **未做** —— 协议与写命令都已就绪，接上即可，不返工 |
+| **前端** | 🟡 **四份并行方案已入库**（[`ui/`](ui/README.md)：gpt / claude / minimax / deepseek），待选型；桌面端未人工验收 |
 | 打包成 exe | ⚠️ 配置已就绪（`Aris.spec` + `build.ps1`），**尚未实际构建过** |
 
-**自测 624 个用例全过**；文档自检、文件大小检查通过。
+**自测 681 个用例全过**；文档自检、文件大小检查通过。
 
 ---
 
@@ -105,6 +105,7 @@ abort("后面的别试了")                   # 完全失败
 | [`doc/21-施工记录.md`](doc/21-施工记录.md) | **施工过程**：分阶段计划、跑测试环境、当前进度与人工验收清单 |
 | [`doc/22-审查记录.md`](doc/22-审查记录.md) | **审查记录**：两轮内部 + 三轮外部审查的问题、提交、剩余项 |
 | [`doc/23-前端接入要点.md`](doc/23-前端接入要点.md) | **前端开工前必读**：架构硬约束、存链流程、文件变化同步、界面坑 |
+| [`ui/README.md`](ui/README.md) | **四份前端方案**：gpt / claude / minimax / deepseek 的对照与跑法 |
 | [`REVIEW-PROMPT.md`](REVIEW-PROMPT.md) | **第 1 轮外部审查提示词**（后端 + CLI + MCP 整体） |
 | [`REVIEW-PROMPT-2.md`](REVIEW-PROMPT-2.md) | **第 2 轮外部审查提示词**（写命令 / 前端前置，含本轮改动清单与审查重点） |
 | [`REVIEW-PROMPT-3.md`](REVIEW-PROMPT-3.md) | **第 3 轮外部审查提示词**（验证上一轮 17 条修复 + 找修复引入的新问题 + 补审执行器状态机） |
@@ -158,6 +159,7 @@ Aris2/
 ├── Aris.spec           PyInstaller 配置
 ├── build.ps1           打包脚本（先自检再打包）
 ├── doc/                设计文档 14~23（14~19 设计，20~22 施工与审查，23 前端接入）
+├── ui/                 前端四份并行方案（gpt / claude / minimax / deepseek）
 ├── tools/
 │   ├── run_tests.py    自测总入口
 │   ├── tests/          阶段 1~5 的自测
