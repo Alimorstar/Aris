@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aris 2.0 · 前端</title>
+  <style>
+    :root {
+      --bg: #F3F5F8;
+      --panel: #FFFFFF;
+      --subtle: #EEF1F5;
+      --line: #E2E6EC;
+      --line-strong: #CBD2DC;
+      --text: #1B2430;
+      --text-2: #56616F;
+      --text-3: #8894A3;
+      --accent: #2D6BE0;
+      --accent-weak: #E8EFFC;
+      --font: "Resource Han Rounded CN", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
+              "PingFang SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "Cascadia Mono", "Sarasa Mono SC", Consolas, "Courier New", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font: 14px/1.6 var(--font);
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 48px 24px 64px;
+    }
+    .wrap { width: 100%; max-width: 980px; }
+    .head { display: flex; align-items: center; gap: 12px; }
+    .mark { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; }
+    h1 { margin: 0; font-size: 22px; }
+    .sub { color: var(--text-3); font-size: 13px; margin-top: 2px; }
+    .lead { margin: 20px 0 24px; color: var(--text-2); max-width: 720px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+    .card {
+      display: block;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+      color: inherit;
+      text-decoration: none;
+      transition: border-color .15s, background .15s;
+    }
+    .card:hover { border-color: var(--accent); background: #FBFCFE; }
+    .card svg { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); }
+    .card h2 { margin: 14px 0 4px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+    .tag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11.5px; background: var(--subtle); color: var(--text-2); }
+    .tag.is-dark { background: #151B23; color: #9BA7B8; }
+    .card p { margin: 0; color: var(--text-2); font-size: 13px; }
+    .list { margin: 12px 0 0; padding: 0; list-style: none; color: var(--text-3); font-size: 12.5px; }
+    .list li { padding: 2px 0; }
+    .list li::before { content: "· "; color: var(--line-strong); }
+    .notes { margin-top: 28px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text-2); font-size: 13px; }
+    .notes code { font-family: var(--mono); font-size: 12px; background: var(--subtle); padding: 1px 6px; border-radius: 6px; }
+    .notes a { color: var(--accent); }
+    .foot { margin-top: 18px; color: var(--text-3); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div class="mark">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l8 4.5-8 4.5-8-4.5z"/><path d="M4 12l8 4.5 8-4.5"/><path d="M4 16.5l8 4.5 8-4.5"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Aris 2.0 前端</h1>
+        <div class="sub">任务链调度器 · 链 → 任务 → 节点</div>
+      </div>
+    </div>
+
+    <p class="lead">
+      两套皮肤，同一套逻辑与协议（命令、事件、乐观锁都按 <code>doc/19</code> / <code>doc/23</code> 走）。
+      现在双击打开会连<strong>模拟后端</strong>，数据在内存里，刷新即还原；接真后端的方式见
+      <a href="README.md">ui/README.md</a>。
+    </p>
+
+    <div class="cards">
+      <a class="card" href="dawn/index.html">
+        <svg viewBox="0 0 320 200" role="img" aria-label="晨曦：左链列表、中流程图、右属性、底部日志的三栏工作台示意">
+          <rect width="320" height="200" fill="#F3F5F8"/>
+          <rect width="320" height="16" fill="#FFFFFF"/>
+          <rect y="16" width="320" height="1" fill="#E2E6EC"/>
+          <rect x="8" y="5" width="12" height="7" rx="2" fill="#2D6BE0"/>
+          <rect x="26" y="6" width="46" height="5" rx="2.5" fill="#CBD2DC"/>
+          <rect x="252" y="5" width="60" height="7" rx="3.5" fill="#EEF1F5"/>
+          <!-- 侧栏 -->
+          <rect y="17" width="84" height="183" fill="#FFFFFF"/>
+          <rect x="84" y="17" width="1" height="183" fill="#E2E6EC"/>
+          <rect x="8" y="24" width="68" height="10" rx="5" fill="#EEF1F5"/>
+          <rect x="8" y="40" width="68" height="22" rx="6" fill="#E8EFFC" stroke="#B9CFF5"/>
+          <rect x="14" y="46" width="40" height="5" rx="2.5" fill="#2D6BE0"/>
+          <rect x="14" y="54" width="52" height="4" rx="2" fill="#B9CFF5"/>
+          <rect x="8" y="66" width="68" height="20" rx="6" fill="#FFFFFF"/>
+          <rect x="14" y="72" width="34" height="5" rx="2.5" fill="#56616F"/>
+          <rect x="14" y="79" width="48" height="4" rx="2" fill="#CBD2DC"/>
+          <rect x="8" y="90" width="68" height="20" rx="6" fill="#FFFFFF"/>
+          <rect x="14" y="96" width="44" height="5" rx="2.5" fill="#56616F"/>
+          <rect x="14" y="103" width="40" height="4" rx="2" fill="#CBD2DC"/>
+          <!-- 主区：链头 + 流程 -->
+          <rect x="92" y="24" width="148" height="42" rx="8" fill="#FFFFFF" stroke="#E2E6EC"/>
+          <rect x="100" y="32" width="62" height="7" rx="3.5" fill="#1B2430"/>
+          <rect x="100" y="45" width="30" height="7" rx="3.5" fill="#E3F5EE"/>
+          <rect x="134" y="45" width="26" height="7" rx="3.5" fill="#EEF1F5"/>
+          <rect x="164" y="45" width="34" height="7" rx="3.5" fill="#EEF1F5"/>
+          <rect x="204" y="30" width="28" height="12" rx="4" fill="#2D6BE0"/>
+          <rect x="92" y="72" width="148" height="72" rx="8" fill="#FFFFFF" stroke="#E2E6EC"/>
+          <rect x="100" y="80" width="132" height="56" rx="6" fill="#F3F5F8"/>
+          <rect x="106" y="92" width="34" height="22" rx="5" fill="#FFFFFF" stroke="#CBD2DC"/>
+          <rect x="152" y="92" width="34" height="22" rx="5" fill="#FFFFFF" stroke="#2D6BE0" stroke-width="1.5"/>
+          <rect x="198" y="92" width="34" height="22" rx="5" fill="#FFFFFF" stroke="#CBD2DC"/>
+          <path d="M140 103h12M186 103h12" stroke="#CBD2DC" stroke-width="1.5" fill="none"/>
+          <circle cx="113" cy="99" r="2.5" fill="#1A9B6B"/>
+          <circle cx="159" cy="99" r="2.5" fill="#2D6BE0"/>
+          <circle cx="205" cy="99" r="2.5" fill="#8894A3"/>
+          <!-- 底部面板 -->
+          <rect x="84" y="150" width="164" height="50" fill="#FFFFFF"/>
+          <rect x="84" y="150" width="164" height="1" fill="#E2E6EC"/>
+          <rect x="92" y="156" width="24" height="7" rx="3.5" fill="#E8EFFC"/>
+          <rect x="120" y="156" width="30" height="7" rx="3.5" fill="#EEF1F5"/>
+          <rect x="92" y="170" width="120" height="4" rx="2" fill="#CBD2DC"/>
+          <rect x="92" y="179" width="100" height="4" rx="2" fill="#CBD2DC"/>
+          <rect x="92" y="188" width="132" height="4" rx="2" fill="#CBD2DC"/>
+          <!-- 属性面板 -->
+          <rect x="248" y="17" width="72" height="183" fill="#FFFFFF"/>
+          <rect x="248" y="17" width="1" height="183" fill="#E2E6EC"/>
+          <rect x="256" y="26" width="36" height="6" rx="3" fill="#1B2430"/>
+          <rect x="256" y="38" width="56" height="12" rx="4" fill="#FFFFFF" stroke="#CBD2DC"/>
+          <rect x="256" y="56" width="56" height="12" rx="4" fill="#FFFFFF" stroke="#CBD2DC"/>
+          <rect x="256" y="76" width="22" height="10" rx="5" fill="#2D6BE0"/>
+          <rect x="256" y="94" width="56" height="44" rx="5" fill="#F3F5F8" stroke="#CBD2DC"/>
+          <rect x="262" y="101" width="30" height="4" rx="2" fill="#CBD2DC"/>
+          <rect x="262" y="109" width="42" height="4" rx="2" fill="#CBD2DC"/>
+        </svg>
+        <h2>晨曦 <span class="tag">浅色</span></h2>
+        <p>列表驱动的三栏工作台：左边找链，中间看流程，右侧改属性，底部看日志和历史。</p>
+        <ul class="list">
+          <li>适合「先找到链、再动手改」的日常运维</li>
+          <li>链头卡片 + 流程图 + 后端校验，层次分明</li>
+          <li>日志面板可折叠、可加高</li>
+        </ul>
+      </a>
+
+      <a class="card" href="night/index.html">
+        <svg viewBox="0 0 320 200" role="img" aria-label="夜航：链标签页、可缩放流程画布、右侧属性、底部终端的深色布局示意">
+          <rect width="320" height="200" fill="#0D1117"/>
+          <!-- 顶栏 + 标签页 -->
+          <rect width="320" height="16" fill="#151B23"/>
+          <rect y="16" width="320" height="1" fill="#252E3A"/>
+          <rect x="8" y="5" width="11" height="7" rx="2" fill="#4C9DFF"/>
+          <rect x="26" y="4" width="42" height="9" rx="3" fill="#1B222C" stroke="#252E3A"/>
+          <rect x="72" y="4" width="36" height="9" rx="3" fill="#151B23"/>
+          <rect x="252" y="5" width="60" height="7" rx="3.5" fill="#1B222C"/>
+          <!-- 链横栏 -->
+          <rect y="17" width="320" height="18" fill="#151B23"/>
+          <rect y="35" width="320" height="1" fill="#252E3A"/>
+          <rect x="10" y="22" width="44" height="7" rx="3.5" fill="#E6EAF1"/>
+          <rect x="60" y="22" width="24" height="7" rx="3.5" fill="#16263F"/>
+          <rect x="88" y="22" width="28" height="7" rx="3.5" fill="#1B222C"/>
+          <rect x="262" y="20" width="28" height="11" rx="4" fill="#2C1717" stroke="#5A2A2A"/>
+          <rect x="294" y="20" width="16" height="11" rx="4" fill="#1B222C"/>
+          <!-- 画布 -->
+          <rect x="10" y="42" width="112" height="12" rx="5" fill="#151B23" stroke="#252E3A"/>
+          <circle cx="18" cy="48" r="2.5" fill="#6B788A"/>
+          <rect x="24" y="45" width="30" height="6" rx="3" fill="#6B788A"/>
+          <rect x="126" y="62" width="112" height="64" rx="8" fill="#151B23" stroke="#252E3A"/>
+          <rect x="132" y="70" width="100" height="48" rx="6" fill="#0D1117"/>
+          <rect x="138" y="84" width="34" height="20" rx="5" fill="#1B222C" stroke="#334050"/>
+          <rect x="184" y="84" width="34" height="20" rx="5" fill="#1B222C" stroke="#4C9DFF" stroke-width="1.5"/>
+          <rect x="230" y="84" width="34" height="20" rx="5" fill="#1B222C" stroke="#334050" stroke-dasharray="3 2"/>
+          <path d="M172 94h12M218 94h12" stroke="#334050" stroke-width="1.5" fill="none"/>
+          <path d="M246 104c4 14-22 14-18 0" stroke="#FF6B6B" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>
+          <circle cx="145" cy="91" r="2.5" fill="#3DD68C"/>
+          <circle cx="191" cy="91" r="2.5" fill="#4C9DFF"/>
+          <circle cx="237" cy="91" r="2.5" fill="#6B788A"/>
+          <!-- 终端 -->
+          <rect y="150" width="246" height="50" fill="#0D1117"/>
+          <rect y="150" width="246" height="1" fill="#252E3A"/>
+          <rect x="8" y="156" width="24" height="7" rx="3.5" fill="#16263F"/>
+          <rect x="36" y="156" width="30" height="7" rx="3.5" fill="#1B222C"/>
+          <rect x="10" y="170" width="16" height="4" rx="2" fill="#6B788A"/>
+          <rect x="30" y="170" width="150" height="4" rx="2" fill="#334050"/>
+          <rect x="10" y="179" width="16" height="4" rx="2" fill="#6B788A"/>
+          <rect x="30" y="179" width="120" height="4" rx="2" fill="#334050"/>
+          <rect x="10" y="188" width="16" height="4" rx="2" fill="#FFB547"/>
+          <rect x="30" y="188" width="170" height="4" rx="2" fill="#54411D"/>
+          <!-- 属性面板 -->
+          <rect x="246" y="36" width="74" height="164" fill="#151B23"/>
+          <rect x="246" y="36" width="1" height="164" fill="#252E3A"/>
+          <rect x="254" y="44" width="36" height="6" rx="3" fill="#E6EAF1"/>
+          <rect x="254" y="56" width="58" height="12" rx="4" fill="#0D1117" stroke="#334050"/>
+          <rect x="254" y="74" width="58" height="12" rx="4" fill="#0D1117" stroke="#334050"/>
+          <rect x="254" y="94" width="22" height="10" rx="5" fill="#4C9DFF"/>
+          <rect x="254" y="112" width="58" height="48" rx="5" fill="#0D1117" stroke="#334050"/>
+          <rect x="260" y="119" width="30" height="4" rx="2" fill="#334050"/>
+          <rect x="260" y="127" width="44" height="4" rx="2" fill="#334050"/>
+          <rect x="260" y="135" width="22" height="4" rx="2" fill="#334050"/>
+        </svg>
+        <h2>夜航 <span class="tag is-dark">深色</span></h2>
+        <p>画布优先的流程视图：链开成标签页，中间是可缩放的流程画布，底部一条终端式日志。</p>
+        <ul class="list">
+          <li>适合长时间挂着盯运行状态</li>
+          <li>Ctrl+K 快速切换链，画布可缩放 / 适应宽度</li>
+          <li>日志贴底跟随，终端观感</li>
+        </ul>
+      </a>
+    </div>
+
+    <div class="notes">
+      <strong>关于数据来源：</strong>
+      直接双击打开时连的是<strong>模拟后端</strong>（<code>shared/mock-backend.js</code>，内存数据、刷新还原）。
+      要连真后端有两条路：开发时用 <code>python ui/tools/dev_bridge.py</code> 起一个本地桥
+      （浏览器走 <code>http://127.0.0.1:47900/</code>）；正式形态是 Tauri 壳，Rust 侧按
+      <a href="README.md">ui/README.md</a> 里的 5 个接口接上即可，前端代码不用改。
+      <br>
+      逻辑自测：<code>node ui/tools/smoke_test.js</code>（不开浏览器，跑存链 / 冲突 / 运行 / 只读流程）。
+      设计规范见 <a href="DESIGN.md">DESIGN.md</a>。
+    </div>
+
+    <div class="foot">
+      两套皮肤的图标、流程图、示意图全部是矢量（SVG）；界面不含位图资源。
+    </div>
+  </div>
+</body>
+</html>
