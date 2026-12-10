@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ArisUI",
+  "version": "2.0.0",
+  "identifier": "app.aris.workbench",
+  "build": {
+    "beforeBuildCommand": "npm run build:native",
+    "beforeDevCommand": "npm run build:native",
+    "frontendDist": "../dist/native"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Aris 2.0 · 任务调度工作台",
+        "width": 1320,
+        "height": 850,
+        "minWidth": 640,
+        "minHeight": 500
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

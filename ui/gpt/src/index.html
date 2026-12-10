@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="__THEME__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Aris 2.0 · 任务调度工作台</title>
+  <!--ARIS_STYLE-->
+</head>
+<body>
+  <a class="skip" href="#workspace">跳到工作区</a>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="侧栏">
+      <button class="brand" type="button" data-page="overview" aria-label="Aris，返回概览"><span class="brand-mark" data-icon="brand"></span><span><strong>Aris</strong><small>任务调度工作台</small></span><span class="brand-version">2.0</span></button>
+      <nav aria-label="主导航">
+        <p class="nav-label">工作区</p>
+        <button type="button" class="nav-btn" data-page="overview"><span data-icon="grid"></span><span>概览</span></button>
+        <button type="button" class="nav-btn" data-page="chains"><span data-icon="route"></span><span>任务链</span><small id="chain-count"></small></button>
+        <p class="nav-label nav-break">监控</p>
+        <button type="button" class="nav-btn" data-page="history"><span data-icon="clock"></span><span>运行历史</span></button>
+        <button type="button" class="nav-btn" data-page="logs"><span data-icon="terminal"></span><span>实时日志</span></button>
+      </nav>
+      <div class="rail-bottom">
+        <button type="button" class="nav-btn" data-page="settings"><span data-icon="settings"></span><span>工作台设置</span></button>
+        <div class="connection"><span class="dot" id="connection-dot"></span><span><strong id="connection-state">正在启动</strong><small id="connection-caption">Aris 工作台</small></span></div>
+      </div>
+    </aside>
+    <div class="frame">
+      <header class="topbar">
+        <button id="menu-toggle" class="btn btn-quiet icon-btn mobile-menu" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="菜单"><span data-icon="menu"></span></button>
+        <div class="crumb" aria-label="当前位置"><span>工作台</span><span data-icon="chevron"></span><strong id="crumb">概览</strong></div>
+        <div class="top-actions">
+          <span class="environment" id="environment"></span>
+          <button id="theme-toggle" class="btn btn-quiet icon-btn" type="button" aria-label="切换主题"></button>
+          <button id="top-refresh" class="btn btn-quiet icon-btn" type="button" aria-label="刷新数据" title="刷新数据"><span data-icon="refresh"></span></button>
+        </div>
+      </header>
+      <main class="workspace" id="workspace" tabindex="-1"><div id="view"></div></main>
+    </div>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-body">
+    <form method="dialog" class="dialog-inner">
+      <h2 id="dialog-title"></h2><p id="dialog-body"></p><div id="dialog-fields"></div>
+      <div class="button-row dialog-actions"><button class="btn btn-quiet" value="cancel" autofocus>取消</button><button class="btn btn-primary" id="dialog-confirm" value="confirm">确认</button></div>
+    </form>
+  </dialog>
+  <div id="notice" class="toast" role="status" aria-live="polite" hidden></div>
+  <!--ARIS_SCRIPT-->
+</body>
+</html>
