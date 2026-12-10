@@ -3,6 +3,9 @@ data/logs/
 data/screenshots/
 data/timing/
 data/tasks/_history/
+data/chains/
+data/history/
+data/.temp/
 .temp/
 
 # ---- 密钥 / 个人配置（绝不入库）----
