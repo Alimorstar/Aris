@@ -20,9 +20,9 @@
 
 用法::
 
-    python ui/tools/dev_bridge.py                 # 默认 http://127.0.0.1:47900
-    python ui/tools/dev_bridge.py --port 47901
-    python ui/tools/dev_bridge.py --backend-port 47803
+    python ui/minimax/tools/dev_bridge.py         # 默认 http://127.0.0.1:47900
+    python ui/minimax/tools/dev_bridge.py --port 47901
+    python ui/minimax/tools/dev_bridge.py --backend-port 47803
 
 然后打开 http://127.0.0.1:47900/dawn/ 或 /night/ 即可（transport 会自动认成 http）。
 """
@@ -42,7 +42,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+#: 本桥在 ui/minimax/tools/ 下：上三级才是仓库根
+REPO_ROOT = Path(__file__).resolve().parents[3]
+#: 它要发出去的静态文件根（ui/minimax/）
+UI_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -412,7 +415,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Aris UI 本地开发桥（HTTP + SSE → 后端 TCP）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="桥自己监听的端口（默认 %d）" % DEFAULT_PORT)
     parser.add_argument("--backend-port", type=int, default=None, help="指定后端端口（默认自动发现）")
-    parser.add_argument("--ui-dir", default=str(REPO_ROOT / "ui"), help="静态文件根目录（默认 ui/）")
+    parser.add_argument("--ui-dir", default=str(UI_ROOT), help="静态文件根目录（默认本目录 ui/minimax）")
     args = parser.parse_args()
 
     ui_dir = Path(args.ui_dir).resolve()
