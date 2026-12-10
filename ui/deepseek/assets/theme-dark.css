@@ -1,0 +1,190 @@
+/* ============================================================================
+   主题 B ·「控制室」— 深色、紧凑、仪表盘感
+   ----------------------------------------------------------------------------
+   适用：夜里挂着链跑、盯着状态和日志；信息密度比 A 高约 15%。
+   与 A 的差别不止配色：底栏横跨主区 + 检查器，左栏更窄，圆角更小，
+   小标签一律大写宽距，状态靠左侧色条 + 发光点表达。
+   ========================================================================= */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #0b0e14;
+  --surface: #121722;
+  --surface-2: #161d2a;
+  --surface-3: #1d2534;
+  --line: #212b3b;
+  --line-strong: #2c3849;
+
+  --text: #e4eaf4;
+  --text-dim: #9aa7bb;
+  --text-mute: #65728a;
+
+  --accent: #2ed3bd;
+  --accent-hover: #45e2cd;
+  --accent-soft: rgba(46, 211, 189, .12);
+  --accent-line: rgba(46, 211, 189, .38);
+  --on-accent: #052a25;
+
+  --st-ok: #35d399;
+  --st-ok-soft: rgba(53, 211, 153, .13);
+  --st-ok-line: rgba(53, 211, 153, .45);
+  --st-fail: #ff6b6b;
+  --st-fail-soft: rgba(255, 107, 107, .12);
+  --st-fail-line: rgba(255, 107, 107, .4);
+  --st-abort: #e0567c;
+  --st-abort-soft: rgba(224, 86, 124, .13);
+  --st-abort-line: rgba(224, 86, 124, .4);
+  --st-run: #5aa9ff;
+  --st-run-soft: rgba(90, 169, 255, .14);
+  --st-warn: #f2b23c;
+  --st-warn-soft: rgba(242, 178, 60, .12);
+  --st-warn-line: rgba(242, 178, 60, .38);
+  --st-err: #ff6b6b;
+  --st-err-soft: rgba(255, 107, 107, .12);
+  --st-err-soft-2: rgba(255, 107, 107, .2);
+  --st-err-line: rgba(255, 107, 107, .4);
+  --st-idle: #5d6b7f;
+  --st-temp: #b18cff;
+  --st-temp-soft: rgba(177, 140, 255, .13);
+  --on-status: #04120f;
+
+  --focus: #2ed3bd;
+  --ring: 0 0 0 3px rgba(46, 211, 189, .18);
+  --shadow-1: 0 1px 0 rgba(255, 255, 255, .03);
+  --shadow-2: 0 10px 26px -14px #000;
+  --shadow-3: 0 26px 64px -28px #000;
+  --scrim: rgba(3, 6, 10, .68);
+  --scroll: #26313f;
+  --scroll-hover: #38485a;
+
+  --code-bg: #0c1119;
+  --toast-bg: #1b2432;
+  --toast-text: #eef3fa;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-pill: 999px;
+
+  --sp-1: 3px;
+  --sp-2: 6px;
+  --sp-3: 10px;
+  --sp-4: 14px;
+  --sp-5: 18px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+
+  --fs-micro: 10.5px;
+  --fs-sm: 12px;
+  --fs-body: 13px;
+  --fs-h3: 14px;
+
+  --font: "Inter var", "Inter", "Segoe UI Variable Text", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas,
+          "Microsoft YaHei UI", ui-monospace, monospace;
+
+  --top-h: 46px;
+  --side-w: 232px;
+  --insp-w: 340px;
+  --con-h: 250px;
+  --spine-w: 26px;
+  --log-h: 20px;
+}
+
+/* ---- 布局：底栏横跨主区与检查器 ---- */
+.shell {
+  grid-template-areas:
+    "top  top  top"
+    "side main insp"
+    "side con  con";
+}
+.shell[data-console="closed"] { --con-h: 34px; }
+
+/* ---- 深色专属：矮顶栏、大写小标签、左边色条 ---- */
+.top { background: linear-gradient(180deg, #141a25, #10151f); }
+.brand__mark {
+  width: 24px; height: 24px;
+  background: transparent;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+}
+.brand__name { font-size: var(--fs-sm); letter-spacing: .02em; }
+.brand__ver { font-family: var(--mono); font-size: 9.5px; }
+
+.btn { background: var(--surface-2); }
+.btn:hover { background: var(--surface-3); }
+.btn--primary { color: var(--on-accent); font-weight: 600; }
+.btn--run { color: #04180f; font-weight: 600; }
+.btn__kbd, .kbd { background: #0a0f17; }
+
+.side__title, .meta__k, .group__head, .table th {
+  font-family: var(--mono);
+  letter-spacing: .12em;
+}
+.side__title { padding-left: 2px; }
+.row { border-radius: var(--r-sm); }
+.row[aria-current="true"]::before { width: 2px; }
+.row__next { font-family: var(--mono); font-size: 9.5px; }
+.search input { background: #0d131c; }
+.backend-line { font-family: var(--mono); font-size: 9.5px; }
+
+.meta { background: var(--surface); border-radius: var(--r-md); }
+.meta__v { font-family: var(--mono); font-size: 11.5px; }
+
+.task { background: var(--surface); box-shadow: var(--shadow-1); }
+.task__head { border-bottom: 1px solid var(--line); background: #141b27; }
+.task__name { font-size: var(--fs-h3); letter-spacing: .01em; }
+.task__kick { background: #0d131c; border-color: var(--line); }
+
+.node > .node__card::before {
+  content: "";
+  position: absolute; left: -1px; top: 9px; bottom: 9px;
+  width: 3px; border-radius: 0 3px 3px 0;
+  background: var(--line-strong);
+}
+.node[data-state="ok"] > .node__card::before { background: var(--st-ok); }
+.node[data-state="running"] > .node__card::before { background: var(--st-run); }
+.node[data-state="fail"] > .node__card::before { background: var(--st-fail); }
+.node[data-state="abort"] > .node__card::before { background: var(--st-abort); }
+.node[aria-selected="true"] > .node__card {
+  background: #182130;
+  box-shadow: var(--ring);
+}
+.node[aria-selected="true"] > .node__card::before { background: var(--accent); }
+.node > .node__card { background: #131a25; }
+.node > .node__card:hover { background: #182130; }
+.node__code { font-size: 10px; color: #8593a8; }
+.jump { background: #0e141d; border: 1px solid var(--line); }
+.jump--err { background: var(--st-fail-soft); border-color: var(--st-fail-line); }
+.jump--expose { background: var(--accent-soft); border-color: var(--accent-line); }
+.node__add { border-color: #2a3546; background: #0f1520; }
+
+.insp { background: #101620; }
+.tab[aria-selected="true"]::after { height: 2px; left: 4px; right: 4px; }
+.insp__body { padding: var(--sp-3) var(--sp-3) var(--sp-6); }
+.input, .select, .textarea { background: #0d131c; }
+.input:focus, .select:focus, .textarea:focus { background: #0f1721; }
+.field__label { font-family: var(--mono); font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; }
+.switch-row__title { font-size: var(--fs-sm); }
+.code__head { background: #0c1119; }
+.code__area { font-size: 11px; }
+.check { background: #0d131c; }
+
+.con { background: #0e141d; }
+.con__bar { background: #101620; }
+.logs { background: #0b1018; }
+.log__ts { color: #5a687c; }
+.log__lv { font-family: var(--mono); letter-spacing: .06em; }
+.log[data-level="info"] .log__lv { color: #7d8ca1; }
+.table th { background: #0e141d; }
+.table td { border-color: #1a2230; }
+.run-item { background: #131a25; }
+.banner { background: rgba(242, 178, 60, .1); }
+
+.sheet { background: #131a25; }
+.menu { background: #161d2a; }
+.toast { box-shadow: 0 12px 30px -12px #000; }

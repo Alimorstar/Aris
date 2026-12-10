@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aris 2.0 · 前端（选一种风格）</title>
+<meta name="color-scheme" content="light" />
+<link rel="stylesheet" href="assets/landing.css" />
+</head>
+<body>
+<div class="wrap">
+  <header class="head">
+    <span class="mark" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3.5" width="7" height="5.5" rx="1.6"/>
+        <rect x="14" y="15" width="7" height="5.5" rx="1.6"/>
+        <path d="M6.5 9v4.2a2 2 0 0 0 2 2H14"/>
+      </svg>
+    </span>
+    <div>
+      <h1>Aris 2.0 · 前端原型</h1>
+      <p class="lede">
+        同一份逻辑，两套风格。左边是浅色、留白、文档感的「晨光」，右边是深色、紧凑、仪表盘感的「控制室」。
+        两套都能直接连后端（<code>python ui/tools/bridge.py</code>）；没连上时用内置演示数据，
+        改链、校验、存盘、冲突、运行、停止、日志全流程都能走一遍。
+      </p>
+    </div>
+  </header>
+
+  <div class="grid">
+    <a class="card" href="app-light.html">
+      <div class="card__shot">
+        <svg viewBox="0 0 400 226" role="img" aria-label="晨光风格界面结构示意图">
+          <rect width="400" height="226" fill="#f3f5f8"/>
+          <!-- 顶栏 -->
+          <rect width="400" height="30" fill="#fff"/>
+          <line x1="0" y1="30" x2="400" y2="30" stroke="#e4e8ef"/>
+          <rect x="10" y="9" width="13" height="13" rx="4" fill="#4560d9"/>
+          <rect x="29" y="12" width="26" height="7" rx="3.5" fill="#1b1f2a" opacity=".8"/>
+          <rect x="288" y="10" width="52" height="11" rx="5.5" fill="#edf0fe"/>
+          <rect x="346" y="10" width="44" height="11" rx="5.5" fill="#12a15f"/>
+          <!-- 左栏 -->
+          <rect x="0" y="30" width="96" height="196" fill="#fff"/>
+          <line x1="96" y1="30" x2="96" y2="226" stroke="#e4e8ef"/>
+          <rect x="10" y="40" width="34" height="5" rx="2.5" fill="#8a93a6"/>
+          <rect x="8" y="54" width="80" height="22" rx="7" fill="#edf0fe"/>
+          <rect x="8" y="54" width="2.5" height="22" rx="1.2" fill="#4560d9"/>
+          <rect x="17" y="59" width="46" height="5" rx="2.5" fill="#1b1f2a" opacity=".75"/>
+          <rect x="17" y="67" width="30" height="4" rx="2" fill="#8a93a6" opacity=".7"/>
+          <rect x="8" y="80" width="80" height="22" rx="7" fill="#f7f8fb"/>
+          <rect x="17" y="85" width="38" height="5" rx="2.5" fill="#4d5566" opacity=".8"/>
+          <rect x="17" y="93" width="26" height="4" rx="2" fill="#8a93a6" opacity=".6"/>
+          <rect x="8" y="106" width="80" height="22" rx="7" fill="#f7f8fb"/>
+          <rect x="17" y="111" width="42" height="5" rx="2.5" fill="#4d5566" opacity=".8"/>
+          <rect x="17" y="119" width="22" height="4" rx="2" fill="#8a93a6" opacity=".6"/>
+          <rect x="8" y="196" width="80" height="20" rx="6" fill="#fff" stroke="#e4e8ef"/>
+          <!-- 主区 -->
+          <rect x="106" y="38" width="196" height="26" rx="8" fill="#fff" stroke="#e4e8ef"/>
+          <rect x="114" y="46" width="28" height="4" rx="2" fill="#8a93a6"/>
+          <rect x="150" y="46" width="40" height="4" rx="2" fill="#8a93a6" opacity=".7"/>
+          <rect x="106" y="70" width="196" height="72" rx="8" fill="#fff" stroke="#e4e8ef"/>
+          <rect x="114" y="78" width="22" height="7" rx="3.5" fill="#eef1f6"/>
+          <rect x="140" y="79" width="44" height="5" rx="2.5" fill="#1b1f2a" opacity=".8"/>
+          <!-- 节点 1 -->
+          <circle cx="126" cy="100" r="6" fill="#e7f6ed" stroke="#12a15f" stroke-width="1.2"/>
+          <rect x="136" y="94" width="150" height="18" rx="6" fill="#fff" stroke="#e4e8ef"/>
+          <rect x="143" y="99" width="46" height="4" rx="2" fill="#4d5566" opacity=".8"/>
+          <rect x="143" y="106" width="70" height="3" rx="1.5" fill="#8a93a6" opacity=".5"/>
+          <!-- 节点 2 -->
+          <line x1="126" y1="106" x2="126" y2="122" stroke="#b7e3c9" stroke-width="1.2"/>
+          <circle cx="126" cy="128" r="6" fill="#fff" stroke="#d3d9e4" stroke-width="1.2"/>
+          <rect x="136" y="120" width="150" height="18" rx="6" fill="#fff" stroke="#e4e8ef"/>
+          <rect x="143" y="125" width="56" height="4" rx="2" fill="#4d5566" opacity=".8"/>
+          <rect x="143" y="132" width="46" height="3" rx="1.5" fill="#8a93a6" opacity=".5"/>
+          <!-- 任务 2 -->
+          <rect x="106" y="148" width="196" height="66" rx="8" fill="#fff" stroke="#e4e8ef"/>
+          <rect x="114" y="156" width="22" height="7" rx="3.5" fill="#eef1f6"/>
+          <rect x="140" y="157" width="36" height="5" rx="2.5" fill="#1b1f2a" opacity=".8"/>
+          <circle cx="126" cy="180" r="6" fill="#e8effd" stroke="#2f6feb" stroke-width="1.2"/>
+          <rect x="136" y="172" width="150" height="18" rx="6" fill="#fff" stroke="#2f6feb"/>
+          <rect x="143" y="177" width="52" height="4" rx="2" fill="#4d5566" opacity=".8"/>
+          <rect x="243" y="176" width="34" height="9" rx="4.5" fill="#e8effd"/>
+          <!-- 右栏 -->
+          <rect x="310" y="30" width="90" height="196" fill="#fff"/>
+          <line x1="310" y1="30" x2="310" y2="226" stroke="#e4e8ef"/>
+          <rect x="318" y="38" width="24" height="5" rx="2.5" fill="#4560d9"/>
+          <rect x="346" y="38" width="18" height="5" rx="2.5" fill="#8a93a6"/>
+          <rect x="318" y="52" width="66" height="14" rx="5" fill="#f7f8fb" stroke="#e4e8ef"/>
+          <rect x="318" y="72" width="30" height="4" rx="2" fill="#8a93a6"/>
+          <rect x="318" y="80" width="66" height="12" rx="5" fill="#f7f8fb" stroke="#e4e8ef"/>
+          <rect x="318" y="100" width="42" height="4" rx="2" fill="#8a93a6"/>
+          <rect x="318" y="108" width="30" height="12" rx="4" fill="#eef1f6"/>
+          <rect x="352" y="108" width="32" height="12" rx="4" fill="#eef1f6"/>
+          <rect x="318" y="130" width="66" height="52" rx="6" fill="#fbfcfe" stroke="#e4e8ef"/>
+          <rect x="324" y="136" width="34" height="3" rx="1.5" fill="#8a93a6" opacity=".7"/>
+          <rect x="324" y="143" width="50" height="3" rx="1.5" fill="#8a93a6" opacity=".5"/>
+          <rect x="324" y="150" width="28" height="3" rx="1.5" fill="#8a93a6" opacity=".5"/>
+        </svg>
+      </div>
+      <div class="card__body">
+        <div class="card__row">
+          <span class="card__name">A · 晨光</span>
+          <span class="chip">浅色</span>
+          <span class="chip">14px 圆角</span>
+        </div>
+        <p class="card__desc">白面分层、留白充足，信息密度低一档。适合白天长时间看结构、给别人讲解，或者截图贴文档。</p>
+        <ul class="card__list">
+          <li>左栏 264 / 检查器 384 / 底栏只占主区</li>
+          <li>节点编号用圆形徽标，成功链路段变绿</li>
+          <li>主色靛蓝，状态用到的最小饱和度</li>
+        </ul>
+        <span class="card__go">打开「晨光」 →</span>
+      </div>
+    </a>
+
+    <a class="card" href="app-dark.html">
+      <div class="card__shot">
+        <svg viewBox="0 0 400 226" role="img" aria-label="控制室风格界面结构示意图">
+          <rect width="400" height="226" fill="#0b0e14"/>
+          <rect width="400" height="26" fill="#131a25"/>
+          <line x1="0" y1="26" x2="400" y2="26" stroke="#212b3b"/>
+          <rect x="10" y="7" width="12" height="12" rx="3" fill="none" stroke="#2ed3bd" stroke-width="1.2"/>
+          <rect x="28" y="10" width="22" height="6" rx="2" fill="#e4eaf4" opacity=".75"/>
+          <rect x="290" y="8" width="46" height="10" rx="3" fill="#16202c" stroke="#2c3849"/>
+          <rect x="342" y="8" width="20" height="10" rx="3" fill="#1a2b28" stroke="#2ed3bd"/>
+          <rect x="368" y="8" width="24" height="10" rx="3" fill="#2ed3bd" opacity=".85"/>
+          <!-- 左栏 -->
+          <rect x="0" y="26" width="84" height="174" fill="#121722"/>
+          <line x1="84" y1="26" x2="84" y2="200" stroke="#212b3b"/>
+          <rect x="8" y="34" width="26" height="4" rx="2" fill="#65728a"/>
+          <rect x="6" y="46" width="72" height="20" rx="5" fill="#1c2a2f"/>
+          <rect x="6" y="46" width="2" height="20" rx="1" fill="#2ed3bd"/>
+          <rect x="14" y="51" width="40" height="4" rx="2" fill="#e4eaf4" opacity=".8"/>
+          <rect x="14" y="58" width="26" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="6" y="70" width="72" height="20" rx="5" fill="#161d2a"/>
+          <rect x="14" y="75" width="34" height="4" rx="2" fill="#9aa7bb" opacity=".8"/>
+          <rect x="14" y="82" width="20" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="6" y="94" width="72" height="20" rx="5" fill="#161d2a"/>
+          <rect x="14" y="99" width="38" height="4" rx="2" fill="#9aa7bb" opacity=".8"/>
+          <rect x="14" y="106" width="24" height="3" rx="1.5" fill="#65728a"/>
+          <!-- 主区 -->
+          <rect x="94" y="34" width="200" height="24" rx="6" fill="#121722" stroke="#212b3b"/>
+          <rect x="102" y="42" width="24" height="3.5" rx="1.5" fill="#65728a"/>
+          <rect x="132" y="42" width="34" height="3.5" rx="1.5" fill="#65728a" opacity=".7"/>
+          <rect x="210" y="40" width="34" height="9" rx="4.5" fill="#132520" stroke="#2c5d4e"/>
+          <!-- 任务 1 -->
+          <rect x="94" y="64" width="200" height="66" rx="6" fill="#121722" stroke="#212b3b"/>
+          <rect x="102" y="70" width="20" height="6" rx="2" fill="#0d131c" stroke="#212b3b"/>
+          <rect x="126" y="71" width="34" height="4" rx="2" fill="#e4eaf4" opacity=".85"/>
+          <rect x="102" y="82" width="184" height="1" fill="#212b3b"/>
+          <!-- 节点 -->
+          <circle cx="112" cy="94" r="5.5" fill="#0e1d17" stroke="#35d399" stroke-width="1.2"/>
+          <rect x="122" y="86" width="164" height="16" rx="5" fill="#131a25" stroke="#212b3b"/>
+          <rect x="122" y="86" width="2" height="16" rx="1" fill="#35d399"/>
+          <rect x="130" y="91" width="42" height="3.5" rx="1.5" fill="#c9d4e3" opacity=".8"/>
+          <rect x="130" y="97" width="62" height="2.5" rx="1.2" fill="#65728a"/>
+          <circle cx="112" cy="120" r="5.5" fill="#101a2b" stroke="#5aa9ff" stroke-width="1.2"/>
+          <rect x="122" y="112" width="164" height="16" rx="5" fill="#131a25" stroke="#5aa9ff"/>
+          <rect x="122" y="112" width="2" height="16" rx="1" fill="#5aa9ff"/>
+          <rect x="130" y="117" width="50" height="3.5" rx="1.5" fill="#c9d4e3" opacity=".8"/>
+          <rect x="130" y="123" width="38" height="2.5" rx="1.2" fill="#65728a"/>
+          <rect x="252" y="116" width="26" height="8" rx="3" fill="#141f2c" stroke="#25384f"/>
+          <!-- 任务 2 -->
+          <rect x="94" y="138" width="200" height="56" rx="6" fill="#121722" stroke="#212b3b"/>
+          <rect x="102" y="144" width="20" height="6" rx="2" fill="#0d131c" stroke="#212b3b"/>
+          <rect x="126" y="145" width="30" height="4" rx="2" fill="#e4eaf4" opacity=".85"/>
+          <rect x="122" y="158" width="164" height="16" rx="5" fill="#131a25" stroke="#212b3b"/>
+          <rect x="122" y="158" width="2" height="16" rx="1" fill="#65728a"/>
+          <rect x="130" y="163" width="44" height="3.5" rx="1.5" fill="#9aa7bb" opacity=".7"/>
+          <!-- 右栏 -->
+          <rect x="302" y="26" width="98" height="208" fill="#101620"/>
+          <line x1="302" y1="26" x2="302" y2="234" stroke="#212b3b"/>
+          <rect x="310" y="34" width="22" height="4" rx="2" fill="#2ed3bd"/>
+          <rect x="336" y="34" width="16" height="4" rx="2" fill="#65728a"/>
+          <rect x="310" y="46" width="26" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="310" y="53" width="82" height="12" rx="3" fill="#0d131c" stroke="#212b3b"/>
+          <rect x="310" y="71" width="22" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="310" y="78" width="40" height="11" rx="3" fill="#1a232f" stroke="#212b3b"/>
+          <rect x="354" y="78" width="38" height="11" rx="3" fill="#1a232f" stroke="#212b3b"/>
+          <rect x="310" y="96" width="30" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="310" y="103" width="82" height="46" rx="4" fill="#0c1119" stroke="#212b3b"/>
+          <rect x="316" y="109" width="38" height="2.5" rx="1.2" fill="#9aa7bb" opacity=".5"/>
+          <rect x="316" y="115" width="26" height="2.5" rx="1.2" fill="#9aa7bb" opacity=".35"/>
+          <rect x="316" y="121" width="44" height="2.5" rx="1.2" fill="#9aa7bb" opacity=".35"/>
+          <!-- 底栏：横跨主区 + 检查器 -->
+          <rect x="84" y="200" width="316" height="34" fill="#0e141d"/>
+          <line x1="84" y1="200" x2="400" y2="200" stroke="#212b3b"/>
+          <rect x="94" y="207" width="20" height="4" rx="2" fill="#2ed3bd"/>
+          <rect x="120" y="207" width="18" height="4" rx="2" fill="#65728a"/>
+          <rect x="92" y="218" width="14" height="3" rx="1.5" fill="#2ed3bd" opacity=".8"/>
+          <rect x="113" y="217" width="9" height="4" rx="2" fill="#3f4c5f"/>
+          <rect x="130" y="218" width="88" height="3" rx="1.5" fill="#7d8ca1" opacity=".7"/>
+          <rect x="92" y="226" width="14" height="3" rx="1.5" fill="#65728a"/>
+          <rect x="113" y="225" width="9" height="4" rx="2" fill="#3f4c5f"/>
+          <rect x="130" y="226" width="64" height="3" rx="1.5" fill="#65728a" opacity=".55"/>
+        </svg>
+      </div>
+      <div class="card__body">
+        <div class="card__row">
+          <span class="card__name">B · 控制室</span>
+          <span class="chip">深色</span>
+          <span class="chip">8px 圆角</span>
+        </div>
+        <p class="card__desc">深底 + 青色信号色，密度比 A 高一档，底栏横跨主区与检查器。适合挂着链跑、盯日志和状态。</p>
+        <ul class="card__list">
+          <li>左栏 232 / 检查器 340 / 底栏通铺两栏</li>
+          <li>节点左侧色条直接表达状态，等宽数字对齐全列</li>
+          <li>小标签大写加宽字距，代码块更暗</li>
+        </ul>
+        <span class="card__go">打开「控制室」 →</span>
+      </div>
+    </a>
+  </div>
+
+  <footer class="foot">
+    <span id="conn-note">正在探测本机后端…</span>
+    <span>连接真后端：仓库根目录 <code>python main.py</code>，再 <code>python ui/tools/bridge.py</code>（自动开浏览器）。</span>
+    <a href="design/gui-spec.md" target="_blank">设计规范（新增组件前必读）</a>
+    <a href="README.md" target="_blank">README</a>
+  </footer>
+
+  <script>
+    // 用经典脚本探测后端：没起后端就把两张卡切到演示数据，别让人点进去看到空界面
+    (async function () {
+      const note = document.getElementById('conn-note');
+      const cards = [...document.querySelectorAll('a.card')];
+      const withMode = (mode) => cards.forEach((a) => {
+        const url = new URL(a.getAttribute('href'), location.href);
+        url.searchParams.set('mode', mode);
+        a.setAttribute('href', url.pathname.split('/').pop() + url.search);
+      });
+      try {
+        const res = await fetch('api/health', { cache: 'no-store' });
+        const health = await res.json();
+        if (health.backend && health.backend.connected) {
+          note.textContent = `已连上本机后端 ${health.backend.version || ''}（pid ${health.backend.pid || '?'}）`;
+        } else {
+          withMode('mock');
+          note.textContent = '后端当前没有运行，两张卡会先用演示数据打开';
+        }
+      } catch (e) {
+        withMode('mock');
+        note.textContent = '没有检测到本地服务（file:// 打开时属正常），两张卡会尝试用演示数据；界面页需要通过 ui\\tools\\run-ui.cmd 打开';
+      }
+    })();
+  </script>
+</div>
+</body>
+</html>

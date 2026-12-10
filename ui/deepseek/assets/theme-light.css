@@ -1,0 +1,123 @@
+/* ============================================================================
+   主题 A ·「晨光」— 浅色、留白、文档感
+   ----------------------------------------------------------------------------
+   适用：白天、长时间阅读任务链结构、给不熟的同事看。
+   令牌值一旦定下就是这套风格的「宪法」；改这里等于改风格，不改组件。
+   ========================================================================= */
+
+:root {
+  color-scheme: light;
+
+  /* ---- 面 ---- */
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #f7f8fb;
+  --surface-3: #eef1f6;
+  --line: #e4e8ef;
+  --line-strong: #d3d9e4;
+
+  /* ---- 字 ---- */
+  --text: #1b1f2a;
+  --text-dim: #4d5566;
+  --text-mute: #8a93a6;
+
+  /* ---- 主色 ---- */
+  --accent: #4560d9;
+  --accent-hover: #3750c4;
+  --accent-soft: #edf0fe;
+  --accent-line: #c9d3fb;
+  --on-accent: #ffffff;
+
+  /* ---- 状态 ---- */
+  --st-ok: #12a15f;
+  --st-ok-soft: #e7f6ed;
+  --st-ok-line: #b7e3c9;
+  --st-fail: #e05252;
+  --st-fail-soft: #fdecea;
+  --st-fail-line: #f5c6c3;
+  --st-abort: #a8324a;
+  --st-abort-soft: #f8e7ea;
+  --st-abort-line: #eab5bf;
+  --st-run: #2f6feb;
+  --st-run-soft: #e8effd;
+  --st-warn: #c47a06;
+  --st-warn-soft: #fdf3e2;
+  --st-warn-line: #f2d9a8;
+  --st-err: #d94848;
+  --st-err-soft: #fdecea;
+  --st-err-soft-2: #fbdad7;
+  --st-err-line: #f5c6c3;
+  --st-idle: #9aa3b5;
+  --st-temp: #7d5bd6;
+  --st-temp-soft: #f0ecfc;
+  --on-status: #ffffff;
+
+  /* ---- 交互 ---- */
+  --focus: #7c90ea;
+  --ring: 0 0 0 3px rgba(69, 96, 217, .16);
+  --shadow-1: 0 1px 2px rgba(21, 29, 48, .05);
+  --shadow-2: 0 8px 22px -12px rgba(21, 29, 48, .22);
+  --shadow-3: 0 22px 56px -24px rgba(21, 29, 48, .30);
+  --scrim: rgba(23, 29, 44, .28);
+  --scroll: #d8dce6;
+  --scroll-hover: #c1c7d6;
+
+  /* ---- 专属面 ---- */
+  --code-bg: #fbfcfe;
+  --toast-bg: #1e2433;
+  --toast-text: #f4f6fb;
+
+  /* ---- 尺度 ---- */
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 22px;
+  --sp-6: 28px;
+  --sp-7: 36px;
+  --sp-8: 48px;
+
+  --fs-micro: 11px;
+  --fs-sm: 12.5px;
+  --fs-body: 13.5px;
+  --fs-h3: 15px;
+
+  --font: "Inter var", "Inter", "Segoe UI Variable Text", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", Consolas,
+          "Microsoft YaHei UI", ui-monospace, monospace;
+
+  --top-h: 56px;
+  --side-w: 264px;
+  --insp-w: 384px;
+  --con-h: 238px;
+  --spine-w: 30px;
+  --log-h: 21px;
+}
+
+/* ---- 浅色专属质感：靠白面 + 极淡阴影分层，不用描边堆叠 ---- */
+body { background: var(--bg); }
+
+.task { box-shadow: var(--shadow-1); }
+.node__card { box-shadow: 0 1px 1px rgba(21, 29, 48, .03); }
+.node[aria-selected="true"] > .node__card { box-shadow: var(--ring), var(--shadow-1); }
+.task__head { background: linear-gradient(0deg, var(--surface-2), var(--surface)); border-bottom: 1px solid var(--line); }
+.task__head { background: var(--surface); }
+.meta { box-shadow: var(--shadow-1); }
+.top { box-shadow: 0 1px 0 rgba(21, 29, 48, .02); }
+.btn--primary { box-shadow: 0 1px 2px rgba(69, 96, 217, .28); }
+.brand__mark { box-shadow: 0 1px 2px rgba(69, 96, 217, .3); }
+.log__lv { font-weight: 600; }
+.insp__tabs, .con__bar { background: var(--surface); }
+.code__area { -webkit-text-size-adjust: 100%; }
+.node__spine .spine-line { stroke-width: 1.5; }
+.task__head { border-bottom-width: 1px; }
+.side .row[aria-current="true"] { box-shadow: var(--shadow-1); }
+.logs { background: var(--surface); }
+.sheet { box-shadow: var(--shadow-3); }

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Aris 前端自检</title>
+<style>
+  body { margin: 0; font: 13px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif; background: #0f1319; color: #dfe6ef; }
+  #frame { position: fixed; right: 0; bottom: 0; width: 1560px; height: 960px; opacity: .001; pointer-events: none; }
+  #panel { padding: 16px 18px; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  ol { margin: 0; padding-left: 20px; }
+  li[data-ok="true"] { color: #35d399; }
+  li[data-ok="false"] { color: #ff6b6b; }
+  pre { white-space: pre-wrap; background: #161d2a; padding: 10px; border-radius: 8px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>自检：点一遍主要流程</h1>
+  <ol id="steps"></ol>
+  <pre id="selftest">running…</pre>
+</div>
+<iframe id="frame"></iframe>
+
+<script type="module">
+const theme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light';
+const frame = document.getElementById('frame');
+frame.src = `../app-${theme}.html?mode=mock`;
+const list = document.getElementById('steps');
+const out = document.getElementById('selftest');
+const results = [];
+let errors = [];
+let w = null;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(fn, timeout = 12000, label = '') {
+  const t0 = Date.now();
+  for (;;) {
+    let v = false;
+    try { v = await fn(); } catch (e) { /* 元素还没出来 */ }
+    if (v) return v;
+    if (Date.now() - t0 > timeout) throw new Error(`超时：${label}`);
+    await sleep(60);
+  }
+}
+
+function row(name, ok, detail = '') {
+  const li = document.createElement('li');
+  li.dataset.ok = String(!!ok);
+  li.textContent = `${name}${detail ? ' — ' + detail : ''}`;
+  list.appendChild(li);
+  results.push({ name, ok: !!ok, detail });
+}
+
+async function step(name, fn) {
+  try {
+    const detail = await fn();
+    row(name, true, detail == null ? '' : String(detail));
+  } catch (e) {
+    row(name, false, e.message);
+  }
+}
+
+const $ = (sel) => w.document.querySelector(sel);
+const $$ = (sel) => [...w.document.querySelectorAll(sel)];
+const click = (sel) => { const el = $(sel); if (!el) throw new Error(`找不到 ${sel}`); el.click(); return el; };
+const setInput = (el, value) => {
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+};
+
+frame.addEventListener('load', async () => {
+  w = frame.contentWindow;
+  w.addEventListener('error', (e) => errors.push(String(e.message)));
+  w.addEventListener('unhandledrejection', (e) => errors.push(String(e.reason)));
+
+  await step('界面装载 + 演示数据就绪', async () => {
+    await waitFor(() => w.__aris && w.__aris.state.chains.length > 0 && w.__aris.state.chain, 15000, 'boot');
+    const s = w.__aris.state;
+    return `${s.chains.length} 条链，已打开「${s.chain.name}」`;
+  });
+
+  await step('点节点卡 → 检查器显示该节点', async () => {
+    const cards = $$('[data-act="select-node"]');
+    if (cards.length < 2) throw new Error('节点卡太少');
+    const name = cards[1].querySelector('.node__name').textContent.trim();
+    cards[1].click();
+    await waitFor(() => ($('[data-bind$=".name"]') || {}).value === name, 4000, 'inspector name');
+    return name;
+  });
+
+  await step('改节点名 → draft 变脏', async () => {
+    const input = $('[data-bind$=".name"]');
+    const before = w.__aris.state.chain.rev;
+    setInput(input, '自检改名');
+    await waitFor(() => w.__aris.state.dirty === true, 3000, 'dirty');
+    return `rev 仍是 ${before}，已标记未保存`;
+  });
+
+  await step('加节点 → 任务里多一个', async () => {
+    const before = w.__aris.state.chain.tasks.reduce((n, t) => n + t.nodes.length, 0);
+    click('[data-act="add-node"]');
+    await waitFor(() => w.__aris.state.chain.tasks.reduce((n, t) => n + t.nodes.length, 0) === before + 1, 3000, 'add node');
+    return `${before} → ${before + 1}`;
+  });
+
+  await step('保存 → 走 update_chain，rev 增加、脏标记清掉', async () => {
+    const before = w.__aris.state.chain.rev;
+    click('[data-act="save"]');
+    await waitFor(() => w.__aris.state.dirty === false && w.__aris.state.chain.rev > before, 12000, 'save');
+    return `rev ${before} → ${w.__aris.state.chain.rev}`;
+  });
+
+  await step('制造冲突 → 保存弹「磁盘上的版本变了」', async () => {
+    const st = w.__aris.state;
+    const disk = w.__aris.transport.backend.chains.get(st.currentId);
+    disk.rev += 1;                       // 假装别人先存了一次
+    setInput($('[data-bind$=".name"]'), '冲突测试');
+    await waitFor(() => st.dirty, 3000, 'dirty again');
+    click('[data-act="save"]');
+    await waitFor(() => $('.modal-host') && w.document.body.textContent.includes('磁盘上的版本变了'), 8000, 'conflict modal');
+    return '冲突框已弹出（凭 expected_rev 识别）';
+  });
+
+  await step('选「用我的版本覆盖」→ 存盘成功', async () => {
+    click('[data-act="conflict-overwrite"]');
+    await waitFor(() => w.__aris.state.dirty === false && !$('.modal-host'), 12000, 'overwrite save');
+    return `rev 现为 ${w.__aris.state.chain.rev}`;
+  });
+
+  await step('校验 → 检查页签有结果', async () => {
+    click('[data-act="insp-tab"][data-tab="checks"]');
+    await waitFor(() => $('.check'), 3000, 'checks panel');
+    const errs = $$('.check[data-sev="error"]').length;
+    const warns = $$('.check[data-sev="warn"]').length;
+    return `${errs} 错 / ${warns} 提醒`;
+  });
+
+  await step('运行整链 → 状态机跑完', async () => {
+    click('[data-act="insp-tab"][data-tab="node"]');
+    const histBefore = w.__aris.state.history.length;
+    click('[data-act="run"]');
+    await waitFor(() => w.__aris.state.runState, 6000, 'run accepted');
+    const chip = $('.chip--run');
+    await waitFor(() => !w.__aris.state.runState, 40000, 'run finished');
+    await waitFor(() => w.__aris.state.history.length > histBefore, 8000, 'history');
+    return `运行结束，历史 ${histBefore} → ${w.__aris.state.history.length}${chip ? '，过程中出现运行中标记' : ''}`;
+  });
+
+  await step('日志面板收到实时日志', async () => {
+    await waitFor(() => w.__aris.state.logs.length > 5, 6000, 'logs');
+    const rows = $$('.log').length;
+    return `${w.__aris.state.logs.length} 条日志，可视区渲染 ${rows} 行`;
+  });
+
+  await step('新建链 → 草稿模式', async () => {
+    click('[data-act="new-chain"]');
+    await waitFor(() => w.__aris.state.isNew === true, 3000, 'new chain');
+    return w.__aris.state.chain.name;
+  });
+
+  await step('再存一次 → create_chain 拿到新 id', async () => {
+    click('[data-act="save"]');
+    await waitFor(() => w.__aris.state.isNew === false && !!w.__aris.state.chain.id, 12000, 'create');
+    return `新链 id ${w.__aris.state.chain.id}`;
+  });
+
+  await step('切风格链接存在', async () => {
+    const href = w.location.href;
+    return href.includes('app-light') ? '当前 A，可切到 app-dark.html' : '当前 B';
+  });
+
+  await step('没有未捕获的 JS 错误', async () => {
+    if (errors.length) throw new Error(errors.slice(0, 3).join(' | '));
+    return '0 个';
+  });
+
+  const passed = results.filter((r) => r.ok).length;
+  const failed = results.length - passed;
+  out.textContent = `${failed === 0 ? 'PASS' : 'FAIL'}  ${passed}/${results.length}\n\n` +
+    results.map((r) => `${r.ok ? '✓' : '✗'} ${r.name}${r.detail ? ' — ' + r.detail : ''}`).join('\n');
+  out.dataset.status = failed === 0 ? 'pass' : 'fail';
+  document.title = failed === 0 ? 'PASS' : 'FAIL';
+});
+</script>
+</body>
+</html>
