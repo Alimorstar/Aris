@@ -1,7 +1,6 @@
 mod commands;
 mod ipc;
 
-use commands::IpcState;
 use ipc::IpcClient;
 use std::sync::Mutex;
 use tracing_subscriber::EnvFilter;
@@ -15,7 +14,7 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .manage(IpcState::new(Mutex::new(IpcClient::new())))
+        .manage(Mutex::new(IpcClient::new()))
         .invoke_handler(tauri::generate_handler![
             commands::connect,
             commands::disconnect,

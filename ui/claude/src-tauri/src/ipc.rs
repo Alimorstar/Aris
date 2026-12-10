@@ -141,10 +141,10 @@ impl IpcClient {
             version: "2.0.0".to_string(),
         };
 
-        self.write_frame(&mut stream, &handshake)?;
+        Self::write_frame(&mut stream, &handshake)?;
 
         // 接收握手响应
-        let response: Handshake = self.read_frame(&mut stream)?;
+        let response: Handshake = Self::read_frame(&mut stream)?;
 
         if response.magic != MAGIC {
             return Err(anyhow!("Invalid magic: {}", response.magic));
@@ -162,7 +162,7 @@ impl IpcClient {
         Ok(())
     }
 
-    fn write_frame<T: Serialize>(&self, stream: &mut TcpStream, msg: &T) -> Result<()> {
+    fn write_frame<T: Serialize>(stream: &mut TcpStream, msg: &T) -> Result<()> {
         let json = serde_json::to_string(msg)?;
         let bytes = json.as_bytes();
         let len = bytes.len() as u32;
@@ -174,7 +174,7 @@ impl IpcClient {
         Ok(())
     }
 
-    fn read_frame<T: for<'de> Deserialize<'de>>(&self, stream: &mut TcpStream) -> Result<T> {
+    fn read_frame<T: for<'de> Deserialize<'de>>(stream: &mut TcpStream) -> Result<T> {
         let mut len_bytes = [0u8; 4];
         std::io::Read::read_exact(stream, &mut len_bytes)?;
         let len = u32::from_be_bytes(len_bytes) as usize;
@@ -202,11 +202,11 @@ impl IpcClient {
             args,
         };
 
-        self.write_frame(stream, &request)?;
+        Self::write_frame(stream, &request)?;
 
         // 读取响应（跳过事件帧）
         loop {
-            let msg: Message = self.read_frame(stream)?;
+            let msg: Message = Self::read_frame(stream)?;
             match msg {
                 Message::Response { id: resp_id, ok, data, error } if resp_id == id => {
                     if ok {
