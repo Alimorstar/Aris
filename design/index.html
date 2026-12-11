@@ -48,22 +48,20 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   box-shadow:0 1px 2px rgba(20,21,26,.05),0 8px 20px -14px rgba(20,21,26,.22);
   transition:margin .22s ease,padding .22s ease,border-radius .22s ease,box-shadow .22s ease}
 .tabs{position:relative;display:flex;align-items:center;gap:2px}
-/* 选中框是一块独立的灰块，靠平移滑到当前按钮下面，不是每个按钮各画一个 */
-.indicator{position:absolute;top:0;left:0;height:40px;border-radius:10px;
+/* 选中框是一块独立的灰块，靠平移滑到当前选中处，不是每个按钮各画一个。
+   层级上它压在按钮底色之上、图标之下（z-index 1 vs 图标 2）：
+   点下去时鼠标底下保持悬浮的浅灰不换色，灰块滑过来直接把它盖住；
+   两层都是实色、不透明，重叠时不会混出更深的色。 */
+.indicator{position:absolute;top:0;left:0;z-index:1;height:40px;border-radius:10px;
   background:#e8eaed;border:1px solid #dbdde2;pointer-events:none;will-change:transform,width;
   transition:transform .3s cubic-bezier(.34,.78,.28,1),width .3s cubic-bezier(.34,.78,.28,1)}
-.tab{position:relative;z-index:1;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;
+.tab{position:relative;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;
   border:1px solid transparent;background:transparent;color:#a3a6ad;   /* 未选中：只有灰度图标 */
   transition:background .15s ease,border-color .15s ease,color .15s ease}
-.tab svg{width:19px;height:19px}
+.tab svg{position:relative;z-index:2;width:19px;height:19px}
 .tab[aria-current="page"]{background:transparent;border-color:transparent;color:var(--text)}
-/* 悬浮：比指示器浅一档 */
-.tab:hover{background:#f2f3f5;border-color:#eceef1;color:var(--text)}
-/* 点下去的那一刻直接换成指示器同色（.solid 由脚本加），
-   这样鼠标下不会空一下，灰块滑过来正好与它重合；鼠标移开后改成透明，
-   露出的仍是指示器，同一个颜色，没有跳变。 */
-.tab.solid{background:#e8eaed;border-color:#dbdde2;color:var(--text)}
-.tab:active{background:#e8eaed;border-color:#dbdde2}
+/* 悬浮：比指示器浅得多的一档。按下时不起任何变化，就保持这块浅灰等灰块过来 */
+.tab:hover{background:#f6f7f9;border-color:#f1f2f5;color:var(--text)}
 /* 按钮组右边：当前分区的名字。换字时宽度平滑过渡，文字也跟着淡入 */
 .area-name{display:inline-block;overflow:hidden;padding:0 4px 0 10px;font-size:13px;
   color:var(--muted);white-space:nowrap;letter-spacing:.01em;
@@ -336,10 +334,8 @@ td.act button[disabled]{opacity:.35;cursor:default}
     tab.addEventListener('click', function () {
       if (tab.getAttribute('aria-current') === 'page') return;   // 已经在这一区，什么都不做
       tabs.forEach(function (t) {
-        var on = t === tab;
-        if (on) t.setAttribute('aria-current', 'page');
+        if (t === tab) t.setAttribute('aria-current', 'page');
         else t.removeAttribute('aria-current');
-        t.classList.toggle('solid', on);
       });
       document.body.dataset.area = tab.dataset.area;
       slideTo(tab);
@@ -352,7 +348,6 @@ td.act button[disabled]{opacity:.35;cursor:default}
   // 初始对齐（等字体落位再量）
   requestAnimationFrame(function () {
     var cur = document.querySelector('.tab[aria-current="page"]');
-    cur.classList.add('solid');
     slideTo(cur);
     nameEl.style.width = 'auto';
   });
