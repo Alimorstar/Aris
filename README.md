@@ -160,6 +160,7 @@ Aris2/
 ├── build.ps1           打包脚本（先自检再打包）
 ├── doc/                设计文档 14~23（14~19 设计，20~22 施工与审查，23 前端接入）
 ├── ui/                 前端四份并行方案（gpt / claude / minimax / deepseek）
+├── design/             自己的界面设计（画布页 + 笔记 + 截图；双击 index.html 即用）
 ├── tools/
 │   ├── run_tests.py    自测总入口
 │   ├── tests/          阶段 1~5 的自测

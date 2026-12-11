@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="night">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的界面画布 · Aris 2.0</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#11121a; --surface:#191b27; --surface-alt:#141622; --header:#14151f;
+  --border:#303346; --text:#eeedf7; --muted:#aaacc1; --accent:#b6b2ff;
+  --accent-soft:#2b294e; --on-accent:#19172f; --danger:#ff9aa8; --danger-soft:#422831;
+  --radius:12px; --r-control:8px; --unit:8px;
+  --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  --mono:Consolas,"SFMono-Regular",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.55}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.shell{display:grid;grid-template-rows:56px minmax(0,1fr);height:100%}
+header{display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--header);border-bottom:1px solid var(--border);min-width:0}
+.brand{display:flex;align-items:center;gap:9px;white-space:nowrap}
+.mark{width:30px;height:30px;border-radius:9px;background:var(--accent-soft);border:1px solid #3d3b64;display:grid;place-items:center;color:var(--accent);font-weight:600}
+.brand strong{font-size:15px;font-weight:500;letter-spacing:-.01em}
+.brand small{display:block;color:var(--muted);font-size:11px;line-height:1.2}
+.tools{display:flex;align-items:center;gap:6px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+.btn{min-height:32px;padding:4px 10px;border:1px solid var(--border);border-radius:var(--r-control);background:var(--surface);display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:500}
+.btn-quiet{background:transparent;border-color:transparent;color:var(--muted)}
+.btn-quiet:hover{background:var(--surface-alt);border-color:var(--border);color:var(--text)}
+.btn[aria-pressed="true"]{background:var(--accent-soft);border-color:#3d3b64;color:var(--accent)}
+.btn-danger{background:var(--danger-soft);border-color:transparent;color:var(--danger)}
+
+.body{display:grid;grid-template-columns:minmax(0,1fr) 272px;min-height:0}
+.stage{overflow:auto;padding:16px;background:var(--bg);position:relative}
+.fit{margin:0 auto;position:relative}
+.board{position:relative;width:1280px;height:800px;background:var(--surface-alt);
+  border:1px solid var(--border);border-radius:var(--radius);transform-origin:top left;
+  background-image:
+    linear-gradient(rgba(170,172,193,.16) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(170,172,193,.16) 1px,transparent 1px),
+    linear-gradient(rgba(170,172,193,.07) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(170,172,193,.07) 1px,transparent 1px);
+  background-size:160px 160px,160px 160px,40px 40px,40px 40px;
+  background-position:-1px -1px}
+.board.no-grid{background-image:none}
+.board::before{content:attr(data-size);position:absolute;left:12px;top:-11px;font:11px var(--mono);color:var(--muted);background:var(--bg);padding:0 6px}
+
+.ghost{position:absolute;border:1px solid var(--border);border-radius:var(--r-control);cursor:grab;
+  display:flex;align-items:flex-start;overflow:hidden;padding:8px 10px;font-size:12px;color:var(--muted);
+  user-select:none;touch-action:none}
+.ghost:active{cursor:grabbing}
+.ghost[data-type="page"]{background:var(--surface);border-radius:var(--radius)}
+.ghost[data-type="panel"]{background:var(--surface);border-style:dashed}
+.ghost[data-type="card"]{background:var(--surface)}
+.ghost[data-type="bar"]{background:var(--surface);align-items:center;padding:0 12px}
+.ghost[data-type="list"]{background:var(--surface-alt);border-style:dashed}
+.ghost[data-type="button"]{background:var(--accent);color:var(--on-accent);align-items:center;justify-content:center;border-color:var(--accent);font-weight:500}
+.ghost[data-type="field"]{background:var(--surface-alt);align-items:center;border-color:#3d3b64}
+.ghost[data-type="text"]{background:transparent;border-style:dashed;border-color:transparent;color:var(--text);font-size:14px}
+.ghost[data-type="chart"]{background:var(--surface);align-items:center;justify-content:center;border-style:dashed;color:var(--muted)}
+.ghost .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;outline:none}
+.ghost[data-selected="true"]{border:1.5px solid var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.ghost .handle{position:absolute;right:-5px;bottom:-5px;width:11px;height:11px;border-radius:3px;
+  background:var(--accent);border:1.5px solid var(--bg);cursor:nwse-resize;display:none}
+.ghost[data-selected="true"] .handle{display:block}
+
+.hint{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;
+  color:var(--muted);text-align:center;pointer-events:none;padding:24px}
+.hint strong{color:var(--text);font-weight:500}
+.hint kbd{font:11px var(--mono);border:1px solid var(--border);border-radius:4px;padding:1px 5px;background:var(--surface)}
+
+aside{border-left:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;min-height:0}
+.aside-head{padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;gap:8px}
+.aside-head strong{font-weight:500;font-size:13px}
+.aside-head span{color:var(--muted);font-size:11px}
+.picker{display:flex;flex-direction:column;gap:4px;padding:10px 10px;border-bottom:1px solid var(--border);max-height:38%;overflow:auto}
+.picker button{display:flex;align-items:center;gap:8px;padding:5px 8px;border:1px solid transparent;
+  border-radius:6px;background:none;cursor:pointer;text-align:left;color:var(--muted)}
+.picker button:hover{background:var(--surface-alt);border-color:var(--border);color:var(--text)}
+.picker button[aria-pressed="true"]{background:var(--accent-soft);border-color:#3d3b64;color:var(--accent)}
+.picker .ord{font:11px var(--mono);color:var(--muted);min-width:16px}
+.picker .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.insp{padding:12px 14px;display:grid;gap:9px;overflow:auto}
+.insp h3{margin:0;font-size:11px;font-weight:500;letter-spacing:.08em;color:var(--muted)}
+.row{display:grid;grid-template-columns:38px minmax(0,1fr);align-items:center;gap:8px}
+.row.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.row label{color:var(--muted);font-size:12px}
+input[type=text],input[type=number],select{width:100%;min-height:30px;padding:3px 7px;background:var(--bg);
+  border:1px solid var(--border);border-radius:6px}
+input[type=number]{font:12px var(--mono)}
+.sel-empty{color:var(--muted);font-size:12px;padding:6px 2px}
+footer{border-top:1px solid var(--border);padding:8px 14px;color:var(--muted);font-size:11px;
+  display:flex;gap:10px;align-items:center;margin-top:auto}
+footer b{color:var(--text);font-weight:500;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="mark">A</div>
+      <div><strong>我的界面画布</strong><small>Aris 2.0 · 自己摆，不连后端</small></div>
+    </div>
+    <div class="tools">
+      <button class="btn btn-primary" id="add">加区块</button>
+      <button class="btn" id="grid" aria-pressed="true">网格</button>
+      <button class="btn" id="snap" aria-pressed="true">吸附 8</button>
+      <button class="btn btn-quiet" id="export">导出 JSON</button>
+      <button class="btn btn-quiet" id="clear">清空</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <div class="stage">
+      <div class="fit" id="fit">
+      <div class="board" id="board" data-size="1280 × 800">
+        <div class="hint" id="hint">
+          <strong>双击画布空白处，或按「加区块」</strong>
+          <span>拖动摆放 · 右下角手柄改尺寸 · 双击文字改名 · <kbd>Delete</kbd> 删除</span>
+        </div>
+      </div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="aside-head"><strong>元素</strong><span id="count">0 个</span></div>
+      <div class="picker" id="picker"></div>
+      <div class="insp" id="insp"></div>
+      <footer><span>自动存在本机</span><span style="margin-left:auto">画布 <b>1280×800</b></span></footer>
+    </aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  var KEY = 'aris-design-canvas-v1';
+  var TYPES = [
+    ['page', '页面'], ['bar', '顶栏'], ['panel', '面板'], ['card', '卡片'],
+    ['list', '列表'], ['button', '按钮'], ['field', '输入框'], ['text', '文本'], ['chart', '图表']
+  ];
+  var board = document.getElementById('board');
+  var fit = document.getElementById('fit');
+  var stage = document.querySelector('.stage');
+  var BW = 1280, BH = 800;
+
+  function fitBoard() {
+    var avail = stage.clientWidth - 32;
+    var s = Math.min(1, avail / BW);
+    board.style.transform = 'scale(' + s + ')';
+    fit.style.width = Math.round(BW * s) + 'px';
+    fit.style.height = Math.round(BH * s) + 'px';
+  }
+  window.addEventListener('resize', fitBoard);
+  var picker = document.getElementById('picker');
+  var insp = document.getElementById('insp');
+  var countEl = document.getElementById('count');
+  var hint = document.getElementById('hint');
+  var gridOn = true, snapOn = true;
+
+  var state = { seq: 0, items: [], selected: null };
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && Array.isArray(saved.items)) { state = saved; }
+  } catch (e) {}
+
+  var els = {};
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function snap(v) { return snapOn ? Math.round(v / 8) * 8 : Math.round(v); }
+
+  function typeName(t) {
+    for (var i = 0; i < TYPES.length; i++) if (TYPES[i][0] === t) return TYPES[i][1];
+    return t;
+  }
+
+  function add(x, y) {
+    var w = 240, h = 120;
+    if (x == null) { x = 80; y = 80; }
+    var item = {
+      id: 'e' + (++state.seq),
+      type: 'card',
+      x: clamp(snap(x), 0, 1280 - w),
+      y: clamp(snap(y), 0, 800 - h),
+      w: w, h: h,
+      label: '卡片 ' + state.seq
+    };
+    state.items.push(item);
+    state.selected = item.id;
+    render();
+    save();
+  }
+
+  function find(id) {
+    for (var i = 0; i < state.items.length; i++) if (state.items[i].id === id) return state.items[i];
+    return null;
+  }
+
+  function render() {
+    for (var k in els) delete els[k];
+    var nodes = board.querySelectorAll('.ghost');
+    for (var i = 0; i < nodes.length; i++) nodes[i].remove();
+    hint.style.display = state.items.length ? 'none' : 'grid';
+
+    state.items.forEach(function (it) {
+      var d = document.createElement('div');
+      d.className = 'ghost';
+      d.dataset.type = it.type;
+      d.dataset.id = it.id;
+      d.dataset.selected = String(it.id === state.selected);
+      d.style.left = it.x + 'px';
+      d.style.top = it.y + 'px';
+      d.style.width = it.w + 'px';
+      d.style.height = it.h + 'px';
+
+      var span = document.createElement('span');
+      span.className = 'label';
+      span.textContent = it.label;
+      d.appendChild(span);
+
+      var handle = document.createElement('span');
+      handle.className = 'handle';
+      handle.dataset.role = 'resize';
+      d.appendChild(handle);
+
+      board.appendChild(d);
+      els[it.id] = d;
+    });
+
+    renderPicker();
+    renderInsp();
+    countEl.textContent = state.items.length + ' 个';
+  }
+
+  function renderPicker() {
+    picker.innerHTML = '';
+    if (!state.items.length) {
+      var p = document.createElement('div');
+      p.className = 'sel-empty';
+      p.textContent = '还没有元素。';
+      picker.appendChild(p);
+      return;
+    }
+    state.items.forEach(function (it, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(it.id === state.selected));
+      b.innerHTML = '<span class="ord">' + (i + 1) + '</span><span class="nm"></span>';
+      b.querySelector('.nm').textContent = it.label + ' · ' + typeName(it.type);
+      b.addEventListener('click', function () {
+        state.selected = it.id;
+        render();
+        save();
+      });
+      picker.appendChild(b);
+    });
+  }
+
+  function renderInsp() {
+    insp.innerHTML = '';
+    var it = find(state.selected);
+    if (!it) {
+      var e = document.createElement('div');
+      e.className = 'sel-empty';
+      e.textContent = '选中一个区块后，这里能改名、改类型、填精确数字。';
+      insp.appendChild(e);
+      return;
+    }
+
+    var h = document.createElement('h3');
+    h.textContent = '选中：' + it.id;
+    insp.appendChild(h);
+
+    insp.appendChild(fieldRow('名称', 'text', it.label, function (v) {
+      it.label = v || '未命名';
+      var g = els[it.id];
+      if (g) g.querySelector('.label').textContent = it.label;
+      renderPicker();
+    }));
+
+    var sel = document.createElement('select');
+    TYPES.forEach(function (t) {
+      var o = document.createElement('option');
+      o.value = t[0]; o.textContent = t[1];
+      if (t[0] === it.type) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener('change', function () {
+      it.type = sel.value;
+      render(); save();
+    });
+    insp.appendChild(wrapRow('类型', sel));
+
+    ['x', 'y', 'w', 'h'].forEach(function (key) {
+      var label = { x: 'X', y: 'Y', w: '宽', h: '高' }[key];
+      var input = document.createElement('input');
+      input.type = 'number';
+      input.value = it[key];
+      input.min = 0;
+      input.addEventListener('change', function () {
+        var v = parseInt(input.value, 10);
+        if (isNaN(v)) v = it[key];
+        it[key] = clamp(v, 0, key === 'w' ? 1280 : key === 'h' ? 800 : 1280);
+        if (key === 'w') it.w = Math.max(24, it.w);
+        if (key === 'h') it.h = Math.max(24, it.h);
+        render(); save();
+      });
+      insp.appendChild(wrapRow(label, input));
+    });
+
+    var del = document.createElement('button');
+    del.className = 'btn btn-danger';
+    del.textContent = '删除这个区块';
+    del.addEventListener('click', function () {
+      state.items = state.items.filter(function (x) { return x.id !== it.id; });
+      state.selected = null;
+      render(); save();
+    });
+    insp.appendChild(del);
+  }
+
+  function wrapRow(label, control) {
+    var row = document.createElement('div');
+    row.className = 'row';
+    var l = document.createElement('label');
+    l.textContent = label;
+    row.appendChild(l);
+    row.appendChild(control);
+    return row;
+  }
+
+  function fieldRow(label, inputType, value, onChange) {
+    var input = document.createElement('input');
+    input.type = inputType;
+    input.value = value;
+    input.addEventListener('input', function () { onChange(input.value); });
+    return wrapRow(label, input);
+  }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  var drag = null;
+
+  board.addEventListener('pointerdown', function (ev) {
+    var ghost = ev.target.closest('.ghost');
+    if (!ghost) {
+      if (ev.target === board) { state.selected = null; render(); save(); }
+      return;
+    }
+    var it = find(ghost.dataset.id);
+    if (!it) return;
+    state.selected = it.id;
+    var resizing = ev.target.dataset.role === 'resize';
+    var r = board.getBoundingClientRect();
+    drag = {
+      it: it, resizing: resizing,
+      startX: ev.clientX, startY: ev.clientY,
+      ox: it.x, oy: it.y, ow: it.w, oh: it.h,
+      scale: r.width / BW
+    };
+    ghost.setPointerCapture(ev.pointerId);
+    render();
+    ev.preventDefault();
+  });
+
+  board.addEventListener('pointermove', function (ev) {
+    if (!drag) return;
+    var s = drag.scale || 1;
+    var dx = (ev.clientX - drag.startX) / s;
+    var dy = (ev.clientY - drag.startY) / s;
+    var it = drag.it;
+    if (drag.resizing) {
+      it.w = Math.max(24, snap(drag.ow + dx));
+      it.h = Math.max(24, snap(drag.oh + dy));
+      it.w = Math.min(it.w, 1280 - it.x);
+      it.h = Math.min(it.h, 800 - it.y);
+    } else {
+      it.x = clamp(snap(drag.ox + dx), 0, 1280 - it.w);
+      it.y = clamp(snap(drag.oy + dy), 0, 800 - it.h);
+    }
+    var g = els[it.id];
+    if (g) {
+      g.style.left = it.x + 'px'; g.style.top = it.y + 'px';
+      g.style.width = it.w + 'px'; g.style.height = it.h + 'px';
+    }
+  });
+
+  function endDrag(ev) {
+    if (!drag) return;
+    drag = null;
+    renderInsp();
+    renderPicker();
+    save();
+  }
+  board.addEventListener('pointerup', endDrag);
+  board.addEventListener('pointercancel', endDrag);
+
+  board.addEventListener('dblclick', function (ev) {
+    var ghost = ev.target.closest('.ghost');
+    if (!ghost) {
+      var r = board.getBoundingClientRect();
+      var s = r.width / BW;
+      add((ev.clientX - r.left) / s - 120, (ev.clientY - r.top) / s - 60);
+      return;
+    }
+    var it = find(ghost.dataset.id);
+    var span = ghost.querySelector('.label');
+    span.contentEditable = 'true';
+    span.focus();
+    document.execCommand && document.execCommand('selectAll', false, null);
+    span.addEventListener('blur', function () {
+      span.contentEditable = 'false';
+      it.label = span.textContent.trim() || '未命名';
+      span.textContent = it.label;
+      renderPicker();
+      renderInsp();
+      save();
+    }, { once: true });
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.target.isContentEditable) return;
+    var it = find(state.selected);
+    if (!it) return;
+    var step = ev.shiftKey ? 8 : 1;
+    if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      state.items = state.items.filter(function (x) { return x.id !== it.id; });
+      state.selected = null;
+      render(); save(); ev.preventDefault(); return;
+    }
+    var moved = false;
+    if (ev.key === 'ArrowLeft') { it.x = clamp(it.x - step, 0, 1280 - it.w); moved = true; }
+    if (ev.key === 'ArrowRight') { it.x = clamp(it.x + step, 0, 1280 - it.w); moved = true; }
+    if (ev.key === 'ArrowUp') { it.y = clamp(it.y - step, 0, 800 - it.h); moved = true; }
+    if (ev.key === 'ArrowDown') { it.y = clamp(it.y + step, 0, 800 - it.h); moved = true; }
+    if (moved) {
+      var g = els[it.id];
+      if (g) { g.style.left = it.x + 'px'; g.style.top = it.y + 'px'; }
+      renderInsp(); save(); ev.preventDefault();
+    }
+  });
+
+  document.getElementById('add').addEventListener('click', function () { add(null, null); });
+  document.getElementById('grid').addEventListener('click', function (ev) {
+    gridOn = !gridOn;
+    board.classList.toggle('no-grid', !gridOn);
+    ev.currentTarget.setAttribute('aria-pressed', String(gridOn));
+  });
+  document.getElementById('snap').addEventListener('click', function (ev) {
+    snapOn = !snapOn;
+    ev.currentTarget.setAttribute('aria-pressed', String(snapOn));
+  });
+  document.getElementById('export').addEventListener('click', function () {
+    var blob = new Blob([JSON.stringify({ board: { w: 1280, h: 800 }, items: state.items }, null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'design-canvas.json';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    if (!state.items.length) return;
+    if (!confirm('清空画布上全部 ' + state.items.length + ' 个区块？此操作不可撤销。')) return;
+    state.items = []; state.selected = null; state.seq = 0;
+    render(); save();
+  });
+
+  fitBoard();
+  render();
+})();
+</script>
+</body>
+</html>
