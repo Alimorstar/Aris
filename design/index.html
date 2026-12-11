@@ -56,9 +56,11 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   border:1px solid transparent;background:transparent;color:#a3a6ad;   /* 未选中：只有灰度图标 */
   transition:background .15s ease,border-color .15s ease,color .15s ease}
 .tab svg{width:19px;height:19px}
-.tab:hover{background:#f5f6f7;border-color:#eaeaee;color:var(--text)}   /* 悬浮：一个灰底框 */
-.tab:active{background:#e8eaed}
 .tab[aria-current="page"]{background:transparent;border-color:transparent;color:var(--text)}
+/* 悬浮：就是指示器那个灰块，颜色边框都一样。放在 aria-current 之后，
+   点到的那一刻底色不消失，灰块滑过来时与它重合，看不出接缝。 */
+.tab:hover{background:#e8eaed;border-color:#dbdde2;color:var(--text)}
+.tab:active{background:#e8eaed}
 /* 按钮组右边：当前分区的名字。换字时宽度平滑过渡，文字也跟着淡入 */
 .area-name{display:inline-block;overflow:hidden;padding:0 4px 0 10px;font-size:13px;
   color:var(--muted);white-space:nowrap;letter-spacing:.01em;
@@ -329,6 +331,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
 
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
+      if (tab.getAttribute('aria-current') === 'page') return;   // 已经在这一区，什么都不做
       tabs.forEach(function (t) {
         if (t === tab) t.setAttribute('aria-current', 'page');
         else t.removeAttribute('aria-current');
