@@ -57,10 +57,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   transition:background .15s ease,border-color .15s ease,color .15s ease}
 .tab svg{width:19px;height:19px}
 .tab[aria-current="page"]{background:transparent;border-color:transparent;color:var(--text)}
-/* 悬浮：就是指示器那个灰块，颜色边框都一样。放在 aria-current 之后，
-   点到的那一刻底色不消失，灰块滑过来时与它重合，看不出接缝。 */
-.tab:hover{background:#e8eaed;border-color:#dbdde2;color:var(--text)}
-.tab:active{background:#e8eaed}
+/* 悬浮：比指示器浅一档 */
+.tab:hover{background:#f2f3f5;border-color:#eceef1;color:var(--text)}
+/* 点下去的那一刻直接换成指示器同色（.solid 由脚本加），
+   这样鼠标下不会空一下，灰块滑过来正好与它重合；鼠标移开后改成透明，
+   露出的仍是指示器，同一个颜色，没有跳变。 */
+.tab.solid{background:#e8eaed;border-color:#dbdde2;color:var(--text)}
+.tab:active{background:#e8eaed;border-color:#dbdde2}
 /* 按钮组右边：当前分区的名字。换字时宽度平滑过渡，文字也跟着淡入 */
 .area-name{display:inline-block;overflow:hidden;padding:0 4px 0 10px;font-size:13px;
   color:var(--muted);white-space:nowrap;letter-spacing:.01em;
@@ -333,8 +336,10 @@ td.act button[disabled]{opacity:.35;cursor:default}
     tab.addEventListener('click', function () {
       if (tab.getAttribute('aria-current') === 'page') return;   // 已经在这一区，什么都不做
       tabs.forEach(function (t) {
-        if (t === tab) t.setAttribute('aria-current', 'page');
+        var on = t === tab;
+        if (on) t.setAttribute('aria-current', 'page');
         else t.removeAttribute('aria-current');
+        t.classList.toggle('solid', on);
       });
       document.body.dataset.area = tab.dataset.area;
       slideTo(tab);
@@ -346,7 +351,9 @@ td.act button[disabled]{opacity:.35;cursor:default}
 
   // 初始对齐（等字体落位再量）
   requestAnimationFrame(function () {
-    slideTo(document.querySelector('.tab[aria-current="page"]'));
+    var cur = document.querySelector('.tab[aria-current="page"]');
+    cur.classList.add('solid');
+    slideTo(cur);
     nameEl.style.width = 'auto';
   });
   window.addEventListener('resize', function () {
