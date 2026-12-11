@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>总览</title>
+<script>
+  /* 主题在样式之前定下来，避免暗色下先闪一帧白底 */
+  try { if (localStorage.getItem('aris-design-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
+</script>
 <style>
 :root{
   /* 开发阶段：固定白底 + 灰度，不跟随系统亮暗。定稿后再接主题接口。
@@ -13,13 +17,31 @@
   --bg:#fff; --surface:#fff; --surface-2:#f7f8f8; --line:#e6e7ea; --line-strong:#d4d6db;
   --text:#14151a; --muted:#6b6e77; --quiet:#8f929b;
   --accent:#1a1b21; --on-accent:#fff; --accent-soft:#f0f1f3;
-  --hero:#fbfcfc; --hero-line:#f1f2f4; --deco:#b6b9c0;
+  --hero:#fbfcfc; --hero-line:#f1f2f4; --deco:#b6b9c0; --diagram:#9a9da4;
   --ok:#3f3f46; --fail:#8a8f98; --run:#14151a; --idle:#8f929b;
+  /* 切换栏内部这几档灰单独列出：暗色主题只换这些值，尺寸与布局一个不动 */
+  --indicator:#e8eaed; --indicator-line:#dbdde2;
+  --hover:#f6f7f9; --hover-line:#f1f2f5; --icon-idle:#a3a6ad;
+  --shadow-bar:0 1px 2px rgba(20,21,26,.05),0 8px 20px -14px rgba(20,21,26,.22);
+  --shadow-soft:0 1px 2px rgba(20,21,26,.06);
   --r:12px; --r-s:8px; --r-tag:6px; --unit:8px;
   --content:1200px;
   --gutter:max(16px,calc((100% - var(--content)) / 2));
   --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
   --mono:"Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+}
+/* 暗色：同一套灰阶整体压深，不引入任何色相 */
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --bg:#101114; --surface:#17181c; --surface-2:#1e1f24; --line:#2a2c32; --line-strong:#3a3c44;
+  --text:#ecedf1; --muted:#a0a3ab; --quiet:#787b84;
+  --accent:#e8eaee; --on-accent:#14151a; --accent-soft:#24262b;
+  --hero:#16171b; --hero-line:#232428; --deco:#4d5058; --diagram:#6a6e77;
+  --ok:#c3c6cd; --fail:#8b8e96; --run:#ecedf1; --idle:#787b84;
+  --indicator:#2c2e35; --indicator-line:#3b3d45;
+  --hover:#22242a; --hover-line:#2b2d34; --icon-idle:#7c7f88;
+  --shadow-bar:0 1px 2px rgba(0,0,0,.45),0 8px 22px -14px rgba(0,0,0,.7);
+  --shadow-soft:0 1px 2px rgba(0,0,0,.5);
 }
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
@@ -36,16 +58,17 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
 /* ---------------- 区域切换栏 ----------------
-   浮在画面上的一块圆角矩形，不贴屏幕边缘，也不通栏。
-   只保留 4 个分区按钮：没有品牌图标、没有连接状态、没有新建。
-   位置就固定在这一处，四个分区怎么切都不动它。
-   只有进入「任务编辑」的思维导图节点设计区时才收到最边缘，避免遮挡画布 ——
-   那时它也不消失，只是收到刚好包住这四个按钮。 */
+   浮在画面上的一块圆角矩形，放在右上角：右边缘跟内容区右边缘对齐，
+   不越过那排控件（--gutter 就是内容两侧的留白），也不贴屏幕边。
+   里面从左到右：4 个分区按钮 → 当前分区名 → 亮暗切换（太阳 / 月亮）。
+   位置固定，四个分区怎么切都不动它。
+   只有进入「任务编辑」的思维导图节点设计区时才收到左边缘，避免遮挡画布 ——
+   那时它也不消失，只是收到刚好包住这条栏。 */
 .bar{position:sticky;top:14px;z-index:20;width:max-content;
-  margin:14px 0 0 var(--gutter);
+  margin:14px var(--gutter) 0 auto;
   display:flex;align-items:center;padding:6px;
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
-  box-shadow:0 1px 2px rgba(20,21,26,.05),0 8px 20px -14px rgba(20,21,26,.22);
+  box-shadow:var(--shadow-bar);
   transition:margin .22s ease,padding .22s ease,border-radius .22s ease,box-shadow .22s ease}
 .tabs{position:relative;display:flex;align-items:center;gap:2px}
 /* 选中框是一块独立的灰块，靠平移滑到当前选中处，不是每个按钮各画一个。
@@ -53,15 +76,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
    点下去时鼠标底下保持悬浮的浅灰不换色，灰块滑过来直接把它盖住；
    两层都是实色、不透明，重叠时不会混出更深的色。 */
 .indicator{position:absolute;top:0;left:0;z-index:1;height:40px;border-radius:10px;
-  background:#e8eaed;border:1px solid #dbdde2;pointer-events:none;will-change:transform,width;
+  background:var(--indicator);border:1px solid var(--indicator-line);pointer-events:none;will-change:transform,width;
   transition:transform .3s cubic-bezier(.34,.78,.28,1),width .3s cubic-bezier(.34,.78,.28,1)}
 .tab{position:relative;width:40px;height:40px;border-radius:10px;display:grid;place-items:center;
-  border:1px solid transparent;background:transparent;color:#a3a6ad;   /* 未选中：只有灰度图标 */
+  border:1px solid transparent;background:transparent;color:var(--icon-idle);   /* 未选中：只有灰度图标 */
   transition:background .15s ease,border-color .15s ease,color .15s ease}
 .tab svg{position:relative;z-index:2;width:19px;height:19px}
 .tab[aria-current="page"]{background:transparent;border-color:transparent;color:var(--text)}
 /* 悬浮：比指示器浅得多的一档。按下时不起任何变化，就保持这块浅灰等灰块过来 */
-.tab:hover{background:#f6f7f9;border-color:#f1f2f5;color:var(--text)}
+.tab:hover{background:var(--hover);border-color:var(--hover-line);color:var(--text)}
 /* 按钮组右边：当前分区的名字。
    宽度取四个分区名里最宽的一个、定死不动（脚本算一次），所以切换时
    切换栏总宽也不会跟着抖；动的只有字 —— 旧字淡出、新字淡入并右移 2px 归位。 */
@@ -69,9 +92,19 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   padding:0 4px 0 10px;font-size:13px;color:var(--muted);letter-spacing:.01em;
   white-space:nowrap;overflow:hidden}
 .area-name .ly{position:absolute;left:10px;top:0;white-space:nowrap;will-change:transform,opacity}
+/* 名字右边：一条竖线隔开，再放亮暗切换。
+   太阳在前、月亮在后，当前生效的那个带一块灰底（跟分区选中块同色，不用另立一套）。 */
+.divider{width:1px;height:20px;background:var(--line);margin:0 7px 0 3px;flex:none}
+.theme-switch{display:flex;align-items:center;gap:2px;flex:none}
+.th{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
+  border:1px solid transparent;background:transparent;color:var(--icon-idle);
+  transition:background .15s ease,border-color .15s ease,color .15s ease}
+.th svg{width:17px;height:17px}
+.th:hover{background:var(--hover);border-color:var(--hover-line);color:var(--text)}
+.th[aria-pressed="true"]{background:var(--indicator);border-color:var(--indicator-line);color:var(--text)}
 
 body[data-view="mindmap"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
-  box-shadow:0 1px 2px rgba(20,21,26,.06)}
+  box-shadow:var(--shadow-soft)}
 body[data-view="mindmap"] .workspace{display:none}
 
 /* ---------------- 主体 ---------------- */
@@ -96,7 +129,7 @@ body[data-view="mindmap"] .workspace{display:none}
 /* 大字下面一行小字：每日金句。位置、留白照 gpt 的 hero 说明行 */
 .quote{position:relative;margin:9px 0 0;max-width:40em;font-size:14px;line-height:1.5;color:var(--muted)}
 .quote-by{color:var(--quiet);font-size:12px;margin-left:8px;white-space:nowrap}
-.hero-diagram{position:relative;width:100%;max-height:174px;color:#9a9da4;justify-self:end}
+.hero-diagram{position:relative;width:100%;max-height:174px;color:var(--diagram);justify-self:end}
 
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0}
@@ -181,6 +214,8 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13"/><path d="M13 6l6 6-6 6"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4 10-10"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 13.6A8.3 8.3 0 0 1 10.4 3.8a8.4 8.4 0 1 0 9.8 9.8z"/></symbol>
 </svg>
 
 <nav class="bar" aria-label="分区">
@@ -192,6 +227,11 @@ td.act button[disabled]{opacity:.35;cursor:default}
     <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
   </div>
   <span class="area-name" id="area-name"><span class="ly">总览</span></span>
+  <span class="divider" aria-hidden="true"></span>
+  <div class="theme-switch" role="group" aria-label="外观">
+    <button class="th" data-theme="light" aria-pressed="true" aria-label="亮色"><svg class="i"><use href="#i-sun"/></svg></button>
+    <button class="th" data-theme="dark" aria-pressed="false" aria-label="暗色"><svg class="i"><use href="#i-moon"/></svg></button>
+  </div>
 </nav>
 
 <main class="workspace">
@@ -371,6 +411,28 @@ td.act button[disabled]{opacity:.35;cursor:default}
       setName(tab.getAttribute('aria-label'));
     });
   });
+
+  // 亮暗切换：只换 html[data-theme]，颜色全交给 token，尺寸一个不动。
+  // 默认亮色、不跟随系统；选过的记在 localStorage，下次打开沿用。
+  var themeBtns = document.querySelectorAll('.th');
+  function setTheme(name) {
+    document.documentElement.dataset.theme = name;
+    themeBtns.forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.theme === name));
+    });
+  }
+  themeBtns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (b.getAttribute('aria-pressed') === 'true') return;   // 已经是这个主题，不重复写
+      setTheme(b.dataset.theme);
+      try { localStorage.setItem('aris-design-theme', b.dataset.theme); } catch (e) {}
+    });
+  });
+  (function () {
+    var saved = '';
+    try { saved = localStorage.getItem('aris-design-theme') || ''; } catch (e) {}
+    setTheme(saved === 'dark' ? 'dark' : 'light');
+  })();
 
   // 初始对齐（等字体落位再量）
   function init() {
