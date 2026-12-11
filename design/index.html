@@ -3,8 +3,246 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>画布</title>
+<title>总览</title>
+<style>
+:root{
+  color-scheme: light dark;
+  --bg:#f5f5f6; --surface:#fff; --surface-2:#fafafa; --line:#e4e4e8; --line-strong:#d2d3d8;
+  --text:#14151a; --muted:#6b6e77; --quiet:#8f929b;
+  --accent:#1a1b21; --on-accent:#fff; --accent-soft:#ececef;
+  --ok:#2d7a4f; --fail:#b4342f; --run:#3a5fa8; --idle:#8f929b;
+  --r:14px; --r-s:8px; --r-tag:6px;
+  --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#101114; --surface:#17181d; --surface-2:#1c1d23; --line:#2a2c33; --line-strong:#33353d;
+    --text:#eceef2; --muted:#8d9099; --quiet:#6f727b;
+    --accent:#f0f1f5; --on-accent:#16171c; --accent-soft:#23252c;
+    --ok:#63b884; --fail:#e07a74; --run:#8aa6e0; --idle:#6f727b;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.55 var(--font);
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+
+.bar{height:56px;display:flex;align-items:center;gap:18px;padding:0 18px;
+  background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.brand{width:30px;height:30px;border-radius:9px;background:var(--accent);color:var(--on-accent);
+  display:grid;place-items:center;flex:none}
+.brand svg{width:16px;height:16px;stroke-width:1.8}
+
+.tabs{display:flex;align-items:center;gap:4px}
+.tab{width:38px;height:38px;border-radius:var(--r-s);display:grid;place-items:center;
+  color:var(--muted);border:1px solid transparent}
+.tab:hover{background:var(--surface-2);border-color:var(--line);color:var(--text)}
+.tab[aria-current="page"]{background:var(--accent-soft);border-color:var(--line-strong);color:var(--text)}
+
+.bar .right{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.dot.off{background:var(--fail)}
+.icon-btn{width:34px;height:34px;border-radius:var(--r-s);display:grid;place-items:center;
+  color:var(--muted);border:1px solid var(--line);background:var(--surface)}
+.icon-btn:hover{color:var(--text);border-color:var(--line-strong)}
+.icon-btn.solid{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+
+.wrap{max-width:1360px;margin:0 auto;padding:22px 22px 40px}
+
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px}
+.card .k{color:var(--muted);font-size:12px}
+.card .v{font-size:30px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:6px}
+.card .v small{font-size:12px;color:var(--quiet);letter-spacing:0;margin-left:4px}
+.card .glyph{width:32px;height:32px;border-radius:9px;background:var(--surface-2);
+  border:1px solid var(--line);display:grid;place-items:center;color:var(--muted)}
+
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:12px;margin-top:12px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.panel-head{height:46px;display:flex;align-items:center;gap:8px;padding:0 16px;
+  border-bottom:1px solid var(--line);color:var(--muted)}
+.panel-head .t{font-size:13px;color:var(--text)}
+.panel-head .icon-btn{margin-left:auto;width:28px;height:28px;border-color:transparent;background:none}
+.panel-head .icon-btn:hover{background:var(--surface-2);border-color:var(--line)}
+
+table{width:100%;border-collapse:collapse;text-align:left}
+th{font-size:11px;font-weight:500;color:var(--quiet);padding:9px 16px;border-bottom:1px solid var(--line);
+  background:var(--surface-2)}
+td{padding:10px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:var(--surface-2)}
+.name{display:flex;align-items:center;gap:9px;min-width:0}
+.name .g{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);
+  background:var(--surface-2);display:grid;place-items:center;color:var(--muted);flex:none}
+.name .g svg{width:15px;height:15px}
+.name b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{font:11px/1.4 var(--mono);color:var(--quiet)}
+.time{font:12px var(--mono);color:var(--muted);white-space:nowrap}
+td.act{text-align:right}
+td.act button{width:26px;height:26px;border-radius:6px;color:var(--quiet);display:inline-grid;place-items:center}
+td.act button:hover{background:var(--surface-2);color:var(--text);border:1px solid var(--line)}
+td.act button[disabled]{opacity:.35;cursor:default}
+
+.tag{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:var(--r-tag);
+  font-size:11px;border:1px solid var(--line);color:var(--muted);background:var(--surface-2)}
+.tag i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.tag.ok{color:var(--ok)} .tag.run{color:var(--run)} .tag.fail{color:var(--fail)} .tag.idle{color:var(--idle)}
+.tag.ghost{color:var(--quiet);border-style:dashed}
+
+.feeds{list-style:none;margin:0;padding:4px 0}
+.feed{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.feed:last-child{border-bottom:0}
+.feed .g{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--surface-2);
+  display:grid;place-items:center;color:var(--muted);flex:none}
+.feed .g svg{width:14px;height:14px}
+.feed .b{min-width:0;flex:1}
+.feed .b b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed .b span{font:11px var(--mono);color:var(--quiet)}
+</style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-mark" viewBox="0 0 24 24"><path d="M4 19 12 5l8 14"/><path d="M8 19h8"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
+  <symbol id="i-console" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></symbol>
+  <symbol id="i-chain" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.4"/><circle cx="18" cy="17" r="2.4"/><path d="M8.4 8.4c3.6 1.4 3.6 6 7.2 7.2"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13"/><path d="M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4 10-10"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+
+<div class="bar">
+  <div class="brand"><svg class="i" aria-hidden="true"><use href="#i-mark"/></svg></div>
+
+  <nav class="tabs" aria-label="分区">
+    <button class="tab" aria-current="page" aria-label="总览"><svg class="i"><use href="#i-grid"/></svg></button>
+    <button class="tab" aria-label="控制台"><svg class="i"><use href="#i-console"/></svg></button>
+    <button class="tab" aria-label="设计区"><svg class="i"><use href="#i-pen"/></svg></button>
+    <button class="tab" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
+  </nav>
+
+  <div class="right">
+    <span class="dot" aria-hidden="true"></span>
+    <button class="icon-btn solid" aria-label="新建"><svg class="i"><use href="#i-plus"/></svg></button>
+  </div>
+</div>
+
+<main class="wrap">
+  <section class="metrics" aria-label="指标">
+    <div class="card">
+      <div>
+        <div class="k">任务链</div>
+        <div class="v">4<small>/ 3 启用</small></div>
+      </div>
+      <div class="glyph"><svg class="i"><use href="#i-chain"/></svg></div>
+    </div>
+    <div class="card">
+      <div>
+        <div class="k">运行中</div>
+        <div class="v">1<small>/ 2 并发</small></div>
+      </div>
+      <div class="glyph"><svg class="i"><use href="#i-play"/></svg></div>
+    </div>
+    <div class="card">
+      <div>
+        <div class="k">失败</div>
+        <div class="v">1<small>/ 3 次</small></div>
+      </div>
+      <div class="glyph"><svg class="i"><use href="#i-warn"/></svg></div>
+    </div>
+    <div class="card">
+      <div>
+        <div class="k">下次</div>
+        <div class="v">03:00</div>
+      </div>
+      <div class="glyph"><svg class="i"><use href="#i-cal"/></svg></div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="panel" aria-label="即将运行">
+      <div class="panel-head">
+        <span class="t">即将运行</span>
+        <button class="icon-btn" aria-label="全部"><svg class="i"><use href="#i-arrow"/></svg></button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>任务链</th><th>下次运行</th><th>状态</th><th></th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><b>每日备份</b><div class="meta">每天 03:00</div></div></div></td>
+            <td class="time">12-12 03:00</td>
+            <td><span class="tag ok"><i></i>就绪</span></td>
+            <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
+          </tr>
+          <tr>
+            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><b>游戏日常</b><div class="meta">手动</div></div></div></td>
+            <td class="time">—</td>
+            <td><span class="tag idle"><i></i>手动</span></td>
+            <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
+          </tr>
+          <tr>
+            <td><div class="name"><span class="g"><svg class="i"><use href="#i-bolt"/></svg></span>
+              <div><b>临时巡检</b><div class="meta">临时 · 手动</div></div></div></td>
+            <td class="time">—</td>
+            <td><span class="tag fail"><i></i>失败</span></td>
+            <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
+          </tr>
+          <tr>
+            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><b>每周归档</b><div class="meta">每天 04:30</div></div></div></td>
+            <td class="time">—</td>
+            <td><span class="tag ghost"><i></i>已停用</span></td>
+            <td class="act"><button aria-label="运行" disabled><svg class="i"><use href="#i-play"/></svg></button></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel" aria-label="运行动态">
+      <div class="panel-head">
+        <span class="t">运行动态</span>
+        <button class="icon-btn" aria-label="历史"><svg class="i"><use href="#i-arrow"/></svg></button>
+      </div>
+      <ul class="feeds">
+        <li class="feed">
+          <span class="g"><svg class="i"><use href="#i-play"/></svg></span>
+          <div class="b"><b>每日备份</b><span>03:00:11</span></div>
+          <span class="tag run"><i></i>运行中</span>
+        </li>
+        <li class="feed">
+          <span class="g"><svg class="i"><use href="#i-check"/></svg></span>
+          <div class="b"><b>每日备份</b><span>昨日 03:00</span></div>
+          <span class="tag ok"><i></i>成功</span>
+        </li>
+        <li class="feed">
+          <span class="g"><svg class="i"><use href="#i-warn"/></svg></span>
+          <div class="b"><b>临时巡检</b><span>昨日 21:14</span></div>
+          <span class="tag fail"><i></i>失败</span>
+        </li>
+        <li class="feed">
+          <span class="g"><svg class="i"><use href="#i-stop"/></svg></span>
+          <div class="b"><b>游戏日常</b><span>昨日 20:02</span></div>
+          <span class="tag idle"><i></i>已停止</span>
+        </li>
+      </ul>
+    </section>
+  </div>
+</main>
 </body>
 </html>
