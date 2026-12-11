@@ -6,106 +6,129 @@
 <title>总览</title>
 <style>
 :root{
-  /* 开发阶段：固定白底 + 灰度，不跟随系统亮暗。定稿后再接主题接口。 */
+  /* 开发阶段：固定白底 + 灰度，不跟随系统亮暗。定稿后再接主题接口。
+     字号 / 行高 / 字距 / 字重 全部照 gpt 的 theme.css 取，未另立一套。 */
   color-scheme: light;
-  --bg:#fff; --surface:#fff; --surface-2:#f6f7f8; --line:#e6e7ea; --line-strong:#d4d6db;
+  --bg:#fff; --surface:#fff; --surface-2:#f7f8f8; --line:#e6e7ea; --line-strong:#d4d6db;
   --text:#14151a; --muted:#6b6e77; --quiet:#8f929b;
   --accent:#1a1b21; --on-accent:#fff; --accent-soft:#f0f1f3;
+  --hero:#f4f5f6; --deco:#9a9da4;
   --ok:#3f3f46; --fail:#8a8f98; --run:#14151a; --idle:#8f929b;
-  --r:14px; --r-s:8px; --r-tag:6px;
+  --r:12px; --r-s:8px; --r-tag:6px; --unit:8px;
+  --page:clamp(18px,3vw,42px);
   --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
-  --mono:"Cascadia Mono",Consolas,monospace;
+  --mono:"Cascadia Mono",Consolas,"SFMono-Regular",monospace;
 }
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.55 var(--font);
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(28px,3vw,40px);line-height:1.18;letter-spacing:-.04em}
+h2{font-size:17px;letter-spacing:-.015em}
+h3{font-size:14px}
+small{font-size:12px}
+strong,b{font-weight:650}
 svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;
   stroke-linecap:round;stroke-linejoin:round}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
-.bar{height:56px;display:flex;align-items:center;gap:18px;padding:0 18px;
+.bar{height:62px;display:flex;align-items:center;gap:16px;padding:0 var(--page);
   background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
-.brand{width:30px;height:30px;border-radius:9px;background:var(--accent);color:var(--on-accent);
+.brand{width:40px;height:40px;border-radius:11px;background:var(--accent);color:var(--on-accent);
   display:grid;place-items:center;flex:none}
-.brand svg{width:16px;height:16px;stroke-width:1.8}
+.brand svg{width:26px;height:26px;stroke-width:1.8}
 
 .tabs{display:flex;align-items:center;gap:4px}
-.tab{width:38px;height:38px;border-radius:var(--r-s);display:grid;place-items:center;
+.tab{width:40px;height:40px;border-radius:var(--r-s);display:grid;place-items:center;
   color:var(--muted);border:1px solid transparent}
 .tab:hover{background:var(--surface-2);border-color:var(--line);color:var(--text)}
 .tab[aria-current="page"]{background:var(--accent-soft);border-color:var(--line-strong);color:var(--text)}
+.tab svg{width:19px;height:19px}
 
 .bar .right{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
-.dot.off{background:var(--fail)}
-.icon-btn{width:34px;height:34px;border-radius:var(--r-s);display:grid;place-items:center;
+.icon-btn{width:36px;height:36px;border-radius:var(--r-s);display:grid;place-items:center;
   color:var(--muted);border:1px solid var(--line);background:var(--surface)}
 .icon-btn:hover{color:var(--text);border-color:var(--line-strong)}
 .icon-btn.solid{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 
-.wrap{max-width:1360px;margin:0 auto;padding:22px 22px 40px}
+.wrap{max-width:1600px;margin:auto;padding:clamp(20px,3vw,38px) var(--page) 44px}
 
-.hero{background:var(--surface-2);border:1px solid var(--line);border-radius:calc(var(--r) + 2px);
-  display:grid;grid-template-columns:minmax(0,1fr) 320px;align-items:center;gap:16px;
-  padding:18px 22px;margin-bottom:12px;overflow:hidden}
-.hero h1{margin:0;font-size:26px;font-weight:500;letter-spacing:-.02em}
-.hero .deco{width:320px;height:164px;color:var(--quiet);justify-self:end}
-.hero .deco .dots{opacity:.5}
-.hero .deco .wire{stroke-width:2;opacity:.55}
-.hero .deco rect{fill:var(--surface);stroke:var(--line-strong);stroke-width:1}
-.hero .deco .glyph{stroke-width:2}
+/* hero：没有描边框、没有色块底。那块区域的形状由右边的点阵给出来 ——
+   点的密度到位了，边界自己就有了，不需要再画一圈线。
+   标题一组照 gpt：11px 字距 .09em 的 eyebrow + clamp(28,3vw,40)/-.04em 的 h1。 */
+.hero{position:relative;min-height:212px;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,34%);
+  align-items:center;gap:10px;padding:24px clamp(22px,3vw,34px);
+  margin-bottom:15px;border:0;background:none;overflow:hidden}
+.hero-text{position:relative;min-width:0}
+.eyebrow{color:var(--accent);font-size:11px;font-weight:700;letter-spacing:.09em;
+  margin-bottom:8px;display:flex;align-items:center;gap:7px}
+.eyebrow::before{content:"";width:11px;height:2px;background:currentColor;display:inline-block}
+.hero h1{overflow-wrap:anywhere}
+.hero-diagram{position:relative;width:100%;max-height:174px;color:var(--deco);justify-self:end}
+.dotgrid-dot{fill:currentColor;opacity:.42}
+.diagram-box{fill:var(--surface);stroke:currentColor;stroke-width:1.4}
+.diagram-wire{stroke:currentColor;stroke-width:1.4;fill:none;opacity:.75}
+.diagram-glyph{stroke:currentColor;stroke-width:1.5;fill:none;stroke-linecap:round;stroke-linejoin:round}
 
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
-  padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:10px}
-.card .k{color:var(--muted);font-size:12px}
-.card .v{font-size:30px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:6px}
-.card .v small{font-size:12px;color:var(--quiet);letter-spacing:0;margin-left:4px}
-.card .glyph{width:32px;height:32px;border-radius:9px;background:var(--surface-2);
-  border:1px solid var(--line);display:grid;place-items:center;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0}
+.metric{padding:13px 15px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:5px}
+.metric-name{color:var(--muted);font-size:12px;align-self:center}
+.metric-value{font-size:26px;letter-spacing:-.04em;line-height:1.25;font-variant-numeric:tabular-nums}
+.metric-hint{font-size:11px;color:var(--quiet);grid-column:1/-1;margin-top:3px}
+.glyph{width:33px;height:33px;border-radius:8px;background:var(--accent-soft);color:var(--accent);
+  display:inline-grid;place-items:center;flex:none}
+.glyph svg{width:17px;height:17px}
+.metric .glyph{grid-column:2;grid-row:1/3;align-self:center}
 
-.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:12px;margin-top:12px}
-.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-.panel-head{height:46px;display:flex;align-items:center;gap:8px;padding:0 16px;
-  border-bottom:1px solid var(--line);color:var(--muted)}
-.panel-head .t{font-size:13px;color:var(--text)}
+.dashboard-grid{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(245px,1fr);gap:14px;margin-top:14px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+  overflow:hidden;min-width:0}
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;
+  padding:15px 16px;flex-wrap:wrap}
 .panel-head .icon-btn{margin-left:auto;width:28px;height:28px;border-color:transparent;background:none}
 .panel-head .icon-btn:hover{background:var(--surface-2);border-color:var(--line)}
 
-table{width:100%;border-collapse:collapse;text-align:left}
-th{font-size:11px;font-weight:500;color:var(--quiet);padding:9px 16px;border-bottom:1px solid var(--line);
-  background:var(--surface-2)}
-td{padding:10px 16px;border-bottom:1px solid var(--line);vertical-align:middle}
-tbody tr:last-child td{border-bottom:0}
-tbody tr:hover td{background:var(--surface-2)}
-.name{display:flex;align-items:center;gap:9px;min-width:0}
-.name .g{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);
-  background:var(--surface-2);display:grid;place-items:center;color:var(--muted);flex:none}
-.name .g svg{width:15px;height:15px}
-.name b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.meta{font:11px/1.4 var(--mono);color:var(--quiet)}
+.data-table{border-collapse:collapse;width:100%;text-align:left;font-variant-numeric:tabular-nums}
+.data-table th{font-size:11px;font-weight:650;color:var(--muted);background:var(--surface-2);
+  border-block:1px solid var(--line);white-space:nowrap;padding:10px 13px}
+.data-table td{border-bottom:1px solid var(--line);vertical-align:middle;padding:10px 13px}
+.data-table tr:last-child td{border-bottom:0}
+.data-table tbody tr:hover td{background:var(--surface-2)}
+.data-table td:last-child,.data-table th:last-child{text-align:right}
+
+.table-name{display:flex;gap:9px;align-items:center;min-width:0}
+.table-name .glyph{width:28px;height:28px;border-radius:8px;background:var(--surface-2);
+  border:1px solid var(--line);color:var(--muted)}
+.table-name .glyph svg{width:15px;height:15px}
+.chain-name{color:var(--text);font-weight:650;max-width:350px;overflow-wrap:anywhere;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chain-meta{font:11px/1.4 var(--mono);color:var(--muted);margin-top:1px}
+.nowrap{white-space:nowrap}
 .time{font:12px var(--mono);color:var(--muted);white-space:nowrap}
-td.act{text-align:right}
-td.act button{width:26px;height:26px;border-radius:6px;color:var(--quiet);display:inline-grid;place-items:center}
-td.act button:hover{background:var(--surface-2);color:var(--text);border:1px solid var(--line)}
+td.act button{width:28px;height:28px;border-radius:6px;color:var(--quiet);display:inline-grid;place-items:center}
+td.act button:hover{background:var(--surface-2);border:1px solid var(--line);color:var(--text)}
 td.act button[disabled]{opacity:.35;cursor:default}
 
-.tag{display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:var(--r-tag);
-  font-size:11px;border:1px solid var(--line);color:var(--muted);background:var(--surface-2)}
-.tag i{width:6px;height:6px;border-radius:50%;background:currentColor}
-.tag.ok{color:var(--ok)} .tag.run{color:var(--run)} .tag.fail{color:var(--fail)} .tag.idle{color:var(--idle)}
-.tag.ghost{color:var(--quiet);border-style:dashed}
+.badge{border-radius:6px;padding:3px 7px;white-space:nowrap;display:inline-flex;gap:5px;
+  align-items:center;font-size:11px;font-weight:620;background:var(--surface-2);color:var(--muted)}
+.badge i{width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+.badge.ok{color:var(--ok)} .badge.run{color:var(--run)}
+.badge.fail{color:var(--fail)} .badge.idle{color:var(--idle)}
+.badge.ghost{color:var(--quiet);border:1px dashed var(--line)}
 
-.feeds{list-style:none;margin:0;padding:4px 0}
-.feed{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
-.feed:last-child{border-bottom:0}
-.feed .g{width:26px;height:26px;border-radius:7px;border:1px solid var(--line);background:var(--surface-2);
-  display:grid;place-items:center;color:var(--muted);flex:none}
-.feed .g svg{width:14px;height:14px}
-.feed .b{min-width:0;flex:1}
-.feed .b b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.feed .b span{font:11px var(--mono);color:var(--quiet)}
+.activity-list{list-style:none;margin:0;padding:0 15px 8px}
+.activity-row{padding:11px 0;border-top:1px solid var(--line);
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:8px}
+.activity-row .glyph{width:27px;height:27px;border-radius:8px;background:var(--surface-2);
+  border:1px solid var(--line);color:var(--muted)}
+.activity-row .glyph svg{width:14px;height:14px}
+.activity-row .cell{min-width:0}
+.activity-row strong{overflow-wrap:anywhere;display:block}
+.activity-row small{color:var(--muted);display:block;margin-top:1px;font-family:var(--mono);font-size:11px}
 </style>
 </head>
 <body>
@@ -144,97 +167,96 @@ td.act button[disabled]{opacity:.35;cursor:default}
 
 <main class="wrap">
   <section class="hero" aria-label="标题">
-    <h1>总览</h1>
-    <svg class="deco" viewBox="0 0 320 164" fill="none" aria-hidden="true">
+    <div class="hero-text">
+      <div class="eyebrow">ARIS / 工作台</div>
+      <h1>总览</h1>
+    </div>
+    <svg class="hero-diagram" viewBox="0 0 320 164" fill="none" aria-hidden="true">
       <defs>
         <pattern id="dotgrid" width="12" height="12" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="1" fill="currentColor" opacity=".22"/>
+          <circle class="dotgrid-dot" cx="2" cy="2" r="1"/>
         </pattern>
       </defs>
-      <rect class="dots" x="8" y="4" width="304" height="154" rx="16" fill="url(#dotgrid)"/>
-      <path class="wire" d="M70 82h55q14 0 14-14V54q0-14 14-14h14m-97 42h55q14 0 14 14v14q0 14 14 14h14m58-84h15q14 0 14 14v14q0 14 14 14h17m-60 42h15q14 0 14-14V96q0-14 14-14h17" stroke="currentColor"/>
-      <g>
+      <rect width="320" height="164" fill="url(#dotgrid)"/>
+      <path class="diagram-wire" d="M70 82h55q14 0 14-14V54q0-14 14-14h14m-97 42h55q14 0 14 14v14q0 14 14 14h14m58-84h15q14 0 14 14v14q0 14 14 14h17m-60 42h15q14 0 14-14V96q0-14 14-14h17"/>
+      <g class="diagram-box">
         <rect x="25" y="58" width="46" height="48" rx="11"/>
         <rect x="165" y="22" width="62" height="36" rx="9"/>
         <rect x="165" y="106" width="62" height="36" rx="9"/>
         <rect x="276" y="66" width="32" height="32" rx="8"/>
       </g>
-      <g class="glyph" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      <g class="diagram-glyph">
         <path d="m43 73 14 9-14 9V73Z"/>
         <path d="M183 39h5m6 0h17m-28 84h5m6 0h17m75-42 4 4 8-8"/>
-        <circle cx="139" cy="82" r="3" fill="currentColor" stroke="none"/>
+        <circle cx="139" cy="82" r="2.6" fill="currentColor" stroke="none"/>
       </g>
     </svg>
   </section>
 
   <section class="metrics" aria-label="指标">
-    <div class="card">
-      <div>
-        <div class="k">任务链</div>
-        <div class="v">4<small>/ 3 启用</small></div>
-      </div>
+    <div class="card metric">
+      <div class="metric-name">任务链</div>
+      <div class="metric-value">4</div>
+      <div class="metric-hint">3 条已启用</div>
       <div class="glyph"><svg class="i"><use href="#i-chain"/></svg></div>
     </div>
-    <div class="card">
-      <div>
-        <div class="k">运行中</div>
-        <div class="v">1<small>/ 2 并发</small></div>
-      </div>
+    <div class="card metric">
+      <div class="metric-name">运行中</div>
+      <div class="metric-value">1</div>
+      <div class="metric-hint">并发上限 2</div>
       <div class="glyph"><svg class="i"><use href="#i-play"/></svg></div>
     </div>
-    <div class="card">
-      <div>
-        <div class="k">失败</div>
-        <div class="v">1<small>/ 3 次</small></div>
-      </div>
+    <div class="card metric">
+      <div class="metric-name">最近失败</div>
+      <div class="metric-value">1</div>
+      <div class="metric-hint">最近 3 次记录</div>
       <div class="glyph"><svg class="i"><use href="#i-warn"/></svg></div>
     </div>
-    <div class="card">
-      <div>
-        <div class="k">下次</div>
-        <div class="v">03:00</div>
-      </div>
+    <div class="card metric">
+      <div class="metric-name">最近计划</div>
+      <div class="metric-value">03:00</div>
+      <div class="metric-hint">12/12</div>
       <div class="glyph"><svg class="i"><use href="#i-cal"/></svg></div>
     </div>
   </section>
 
-  <div class="grid">
+  <div class="dashboard-grid">
     <section class="panel" aria-label="即将运行">
       <div class="panel-head">
-        <span class="t">即将运行</span>
+        <h2>即将运行</h2>
         <button class="icon-btn" aria-label="全部"><svg class="i"><use href="#i-arrow"/></svg></button>
       </div>
-      <table>
+      <table class="data-table">
         <thead>
           <tr><th>任务链</th><th>下次运行</th><th>状态</th><th></th></tr>
         </thead>
         <tbody>
           <tr>
-            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
-              <div><b>每日备份</b><div class="meta">每天 03:00</div></div></div></td>
-            <td class="time">12-12 03:00</td>
-            <td><span class="tag ok"><i></i>就绪</span></td>
+            <td><div class="table-name"><span class="glyph"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><div class="chain-name">每日备份</div><div class="chain-meta">每天 03:00</div></div></div></td>
+            <td class="time nowrap">12-12 03:00</td>
+            <td><span class="badge ok"><i></i>就绪</span></td>
             <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
           </tr>
           <tr>
-            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
-              <div><b>游戏日常</b><div class="meta">手动</div></div></div></td>
-            <td class="time">—</td>
-            <td><span class="tag idle"><i></i>手动</span></td>
+            <td><div class="table-name"><span class="glyph"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><div class="chain-name">游戏日常</div><div class="chain-meta">手动</div></div></div></td>
+            <td class="time nowrap">—</td>
+            <td><span class="badge idle"><i></i>手动</span></td>
             <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
           </tr>
           <tr>
-            <td><div class="name"><span class="g"><svg class="i"><use href="#i-bolt"/></svg></span>
-              <div><b>临时巡检</b><div class="meta">临时 · 手动</div></div></div></td>
-            <td class="time">—</td>
-            <td><span class="tag fail"><i></i>失败</span></td>
+            <td><div class="table-name"><span class="glyph"><svg class="i"><use href="#i-bolt"/></svg></span>
+              <div><div class="chain-name">临时巡检</div><div class="chain-meta">临时 · 手动</div></div></div></td>
+            <td class="time nowrap">—</td>
+            <td><span class="badge fail"><i></i>失败</span></td>
             <td class="act"><button aria-label="运行"><svg class="i"><use href="#i-play"/></svg></button></td>
           </tr>
           <tr>
-            <td><div class="name"><span class="g"><svg class="i"><use href="#i-chain"/></svg></span>
-              <div><b>每周归档</b><div class="meta">每天 04:30</div></div></div></td>
-            <td class="time">—</td>
-            <td><span class="tag ghost"><i></i>已停用</span></td>
+            <td><div class="table-name"><span class="glyph"><svg class="i"><use href="#i-chain"/></svg></span>
+              <div><div class="chain-name">每周归档</div><div class="chain-meta">每天 04:30</div></div></div></td>
+            <td class="time nowrap">—</td>
+            <td><span class="badge ghost"><i></i>已停用</span></td>
             <td class="act"><button aria-label="运行" disabled><svg class="i"><use href="#i-play"/></svg></button></td>
           </tr>
         </tbody>
@@ -243,29 +265,29 @@ td.act button[disabled]{opacity:.35;cursor:default}
 
     <section class="panel" aria-label="运行动态">
       <div class="panel-head">
-        <span class="t">运行动态</span>
+        <h2>运行动态</h2>
         <button class="icon-btn" aria-label="历史"><svg class="i"><use href="#i-arrow"/></svg></button>
       </div>
-      <ul class="feeds">
-        <li class="feed">
-          <span class="g"><svg class="i"><use href="#i-play"/></svg></span>
-          <div class="b"><b>每日备份</b><span>03:00:11</span></div>
-          <span class="tag run"><i></i>运行中</span>
+      <ul class="activity-list">
+        <li class="activity-row">
+          <span class="glyph"><svg class="i"><use href="#i-play"/></svg></span>
+          <div class="cell"><strong>每日备份</strong><small>03:00:11</small></div>
+          <span class="badge run"><i></i>运行中</span>
         </li>
-        <li class="feed">
-          <span class="g"><svg class="i"><use href="#i-check"/></svg></span>
-          <div class="b"><b>每日备份</b><span>昨日 03:00</span></div>
-          <span class="tag ok"><i></i>成功</span>
+        <li class="activity-row">
+          <span class="glyph"><svg class="i"><use href="#i-check"/></svg></span>
+          <div class="cell"><strong>每日备份</strong><small>昨日 03:00</small></div>
+          <span class="badge ok"><i></i>成功</span>
         </li>
-        <li class="feed">
-          <span class="g"><svg class="i"><use href="#i-warn"/></svg></span>
-          <div class="b"><b>临时巡检</b><span>昨日 21:14</span></div>
-          <span class="tag fail"><i></i>失败</span>
+        <li class="activity-row">
+          <span class="glyph"><svg class="i"><use href="#i-warn"/></svg></span>
+          <div class="cell"><strong>临时巡检</strong><small>昨日 21:14</small></div>
+          <span class="badge fail"><i></i>失败</span>
         </li>
-        <li class="feed">
-          <span class="g"><svg class="i"><use href="#i-stop"/></svg></span>
-          <div class="b"><b>游戏日常</b><span>昨日 20:02</span></div>
-          <span class="tag idle"><i></i>已停止</span>
+        <li class="activity-row">
+          <span class="glyph"><svg class="i"><use href="#i-stop"/></svg></span>
+          <div class="cell"><strong>游戏日常</strong><small>昨日 20:02</small></div>
+          <span class="badge idle"><i></i>已停止</span>
         </li>
       </ul>
     </section>
