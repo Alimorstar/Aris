@@ -57,19 +57,22 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
   stroke-linecap:round;stroke-linejoin:round}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
-/* ---------------- 区域切换栏 ----------------
-   浮在画面上的一块圆角矩形，放在右上角：右边缘跟内容区右边缘对齐，
-   不越过那排控件（--gutter 就是内容两侧的留白），也不贴屏幕边。
-   里面从左到右：4 个分区按钮 → 当前分区名 → 亮暗切换（太阳 / 月亮）。
-   位置固定，四个分区怎么切都不动它。
-   只有进入「任务编辑」的思维导图节点设计区时才收到左边缘，避免遮挡画布 ——
-   那时它也不消失，只是收到刚好包住这条栏。 */
-.bar{position:sticky;top:14px;z-index:20;width:max-content;
+/* ---------------- 顶部两块浮动控件 ----------------
+   外面这层只负责把它们排到右上角（右边缘跟内容区右边缘对齐，
+   --gutter 就是内容两侧留白），自己不上色、不画边框。
+   里面是两块独立的圆角矩形，各有各的父块：
+     左 .bar         4 个分区按钮 + 当前分区名
+     右 .appearance  一个亮暗切换按钮（点一下换一次，不是滑块）
+   位置固定，四个分区怎么切都不动；进「任务编辑」的思维导图节点设计区时
+   整排收到左边缘，两块都还在，只是收到刚好包住自己。 */
+.topbar{position:sticky;top:14px;z-index:20;width:max-content;
   margin:14px var(--gutter) 0 auto;
-  display:flex;align-items:center;padding:6px;
+  display:flex;align-items:center;gap:8px;
+  transition:margin .22s ease}
+.bar{display:flex;align-items:center;padding:6px;
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow-bar);
-  transition:margin .22s ease,padding .22s ease,border-radius .22s ease,box-shadow .22s ease}
+  transition:padding .22s ease,border-radius .22s ease,box-shadow .22s ease}
 .tabs{position:relative;display:flex;align-items:center;gap:2px}
 /* 选中框是一块独立的灰块，靠平移滑到当前选中处，不是每个按钮各画一个。
    层级上它压在按钮底色之上、图标之下（z-index 1 vs 图标 2）：
@@ -92,19 +95,28 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   padding:0 4px 0 10px;font-size:13px;color:var(--muted);letter-spacing:.01em;
   white-space:nowrap;overflow:hidden}
 .area-name .ly{position:absolute;left:10px;top:0;white-space:nowrap;will-change:transform,opacity}
-/* 名字右边：一条竖线隔开，再放亮暗切换。
-   太阳在前、月亮在后，当前生效的那个带一块灰底（跟分区选中块同色，不用另立一套）。 */
-.divider{width:1px;height:20px;background:var(--line);margin:0 7px 0 3px;flex:none}
-.theme-switch{display:flex;align-items:center;gap:2px;flex:none}
-.th{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
+
+/* 右边那块：同款圆角矩形，里面只放一个 40×40 的切换按钮。
+   图标是当前主题（亮色显示太阳、暗色显示月亮），点一下换到另一侧；
+   两个图标叠在同一格里，靠透明度交叉淡入淡出，不做位移。 */
+.appearance{display:flex;align-items:center;padding:6px;
+  background:var(--surface);border:1px solid var(--line);border-radius:14px;
+  box-shadow:var(--shadow-bar);
+  transition:padding .22s ease,border-radius .22s ease,box-shadow .22s ease}
+.theme-btn{position:relative;width:40px;height:40px;border-radius:10px;
   border:1px solid transparent;background:transparent;color:var(--icon-idle);
   transition:background .15s ease,border-color .15s ease,color .15s ease}
-.th svg{width:17px;height:17px}
-.th:hover{background:var(--hover);border-color:var(--hover-line);color:var(--text)}
-.th[aria-pressed="true"]{background:var(--indicator);border-color:var(--indicator-line);color:var(--text)}
+.theme-btn:hover{background:var(--hover);border-color:var(--hover-line);color:var(--text)}
+.theme-btn:active{background:var(--indicator);border-color:var(--indicator-line);color:var(--text)}
+.theme-btn .i{position:absolute;inset:0;margin:auto;width:19px;height:19px;
+  transition:opacity .2s ease,transform .2s ease}
+.theme-btn .th-moon{opacity:0;transform:scale(.72) rotate(-28deg)}
+:root[data-theme="dark"] .theme-btn .th-sun{opacity:0;transform:scale(.72) rotate(28deg)}
+:root[data-theme="dark"] .theme-btn .th-moon{opacity:1;transform:none}
 
-body[data-view="mindmap"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
-  box-shadow:var(--shadow-soft)}
+body[data-view="mindmap"] .topbar{margin:8px 0 0 6px}
+body[data-view="mindmap"] .bar,
+body[data-view="mindmap"] .appearance{padding:4px;border-radius:12px;box-shadow:var(--shadow-soft)}
 body[data-view="mindmap"] .workspace{display:none}
 
 /* ---------------- 主体 ---------------- */
@@ -218,21 +230,26 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 13.6A8.3 8.3 0 0 1 10.4 3.8a8.4 8.4 0 1 0 9.8 9.8z"/></symbol>
 </svg>
 
-<nav class="bar" aria-label="分区">
-  <div class="tabs">
-    <span class="indicator" aria-hidden="true"></span>
-    <button class="tab" data-area="overview" aria-current="page" aria-label="总览"><svg class="i"><use href="#i-grid"/></svg></button>
-    <button class="tab" data-area="status" aria-label="状况"><svg class="i"><use href="#i-console"/></svg></button>
-    <button class="tab" data-area="manage" aria-label="管理"><svg class="i"><use href="#i-pen"/></svg></button>
-    <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
+<header class="topbar">
+  <nav class="bar" aria-label="分区">
+    <div class="tabs">
+      <span class="indicator" aria-hidden="true"></span>
+      <button class="tab" data-area="overview" aria-current="page" aria-label="总览"><svg class="i"><use href="#i-grid"/></svg></button>
+      <button class="tab" data-area="status" aria-label="状况"><svg class="i"><use href="#i-console"/></svg></button>
+      <button class="tab" data-area="manage" aria-label="管理"><svg class="i"><use href="#i-pen"/></svg></button>
+      <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
+    </div>
+    <span class="area-name" id="area-name"><span class="ly">总览</span></span>
+  </nav>
+
+  <!-- 第二块：跟分区按钮不共用一个父块，独立的一块，只装亮暗切换 -->
+  <div class="appearance" role="group" aria-label="外观">
+    <button class="theme-btn" id="theme-toggle" aria-label="切换到暗色" title="切换到暗色">
+      <svg class="i th-sun"><use href="#i-sun"/></svg>
+      <svg class="i th-moon"><use href="#i-moon"/></svg>
+    </button>
   </div>
-  <span class="area-name" id="area-name"><span class="ly">总览</span></span>
-  <span class="divider" aria-hidden="true"></span>
-  <div class="theme-switch" role="group" aria-label="外观">
-    <button class="th" data-theme="light" aria-pressed="true" aria-label="亮色"><svg class="i"><use href="#i-sun"/></svg></button>
-    <button class="th" data-theme="dark" aria-pressed="false" aria-label="暗色"><svg class="i"><use href="#i-moon"/></svg></button>
-  </div>
-</nav>
+</header>
 
 <main class="workspace">
   <section class="hero" aria-label="标题">
@@ -412,21 +429,22 @@ td.act button[disabled]{opacity:.35;cursor:default}
     });
   });
 
-  // 亮暗切换：只换 html[data-theme]，颜色全交给 token，尺寸一个不动。
+  // 亮暗切换：一个按钮，点一下换到另一侧（不是两个按钮拼的滑块）。
+  // 只改 html[data-theme]，颜色全交给 token，尺寸一个不动。
   // 默认亮色、不跟随系统；选过的记在 localStorage，下次打开沿用。
-  var themeBtns = document.querySelectorAll('.th');
+  var themeBtn = document.getElementById('theme-toggle');
   function setTheme(name) {
-    document.documentElement.dataset.theme = name;
-    themeBtns.forEach(function (b) {
-      b.setAttribute('aria-pressed', String(b.dataset.theme === name));
-    });
+    var dark = name === 'dark';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    var next = dark ? '切换到亮色' : '切换到暗色';
+    themeBtn.setAttribute('aria-label', next);
+    themeBtn.title = next;
+    themeBtn.setAttribute('aria-pressed', String(dark));
   }
-  themeBtns.forEach(function (b) {
-    b.addEventListener('click', function () {
-      if (b.getAttribute('aria-pressed') === 'true') return;   // 已经是这个主题，不重复写
-      setTheme(b.dataset.theme);
-      try { localStorage.setItem('aris-design-theme', b.dataset.theme); } catch (e) {}
-    });
+  themeBtn.addEventListener('click', function () {
+    var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try { localStorage.setItem('aris-design-theme', next); } catch (e) {}
   });
   (function () {
     var saved = '';
