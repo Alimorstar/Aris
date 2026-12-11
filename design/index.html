@@ -62,12 +62,13 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tab[aria-current="page"]{background:transparent;border-color:transparent;color:var(--text)}
 /* 悬浮：比指示器浅得多的一档。按下时不起任何变化，就保持这块浅灰等灰块过来 */
 .tab:hover{background:#f6f7f9;border-color:#f1f2f5;color:var(--text)}
-/* 按钮组右边：当前分区的名字。换字时宽度平滑过渡，文字也跟着淡入 */
-.area-name{display:inline-block;overflow:hidden;padding:0 4px 0 10px;font-size:13px;
-  color:var(--muted);white-space:nowrap;letter-spacing:.01em;
-  transition:width .3s cubic-bezier(.34,.78,.28,1)}
-.area-name.in{animation:nameIn .26s cubic-bezier(.34,.78,.28,1)}
-@keyframes nameIn{from{opacity:0;transform:translateX(3px)}to{opacity:1;transform:none}}
+/* 按钮组右边：当前分区的名字。
+   宽度取四个分区名里最宽的一个、定死不动（脚本算一次），所以切换时
+   切换栏总宽也不会跟着抖；动的只有字 —— 旧字淡出、新字淡入并右移 2px 归位。 */
+.area-name{position:relative;display:inline-block;height:20px;line-height:20px;
+  padding:0 4px 0 10px;font-size:13px;color:var(--muted);letter-spacing:.01em;
+  white-space:nowrap;overflow:hidden}
+.area-name .ly{position:absolute;left:10px;top:0;white-space:nowrap;will-change:transform,opacity}
 
 body[data-view="mindmap"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
   box-shadow:0 1px 2px rgba(20,21,26,.06)}
@@ -177,7 +178,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
     <button class="tab" data-area="manage" aria-label="管理"><svg class="i"><use href="#i-pen"/></svg></button>
     <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
   </div>
-  <span class="area-name" id="area-name">总览</span>
+  <span class="area-name" id="area-name"><span class="ly">总览</span></span>
 </nav>
 
 <main class="workspace">
@@ -309,25 +310,34 @@ td.act button[disabled]{opacity:.35;cursor:default}
   var tabs = document.querySelectorAll('.tab');
   var indicator = document.querySelector('.indicator');
   var nameEl = document.getElementById('area-name');
-  var nameTimer = 0;
+  var curName = '总览';
+  var touched = false;
 
   function slideTo(tab) {
     indicator.style.width = tab.offsetWidth + 'px';
     indicator.style.transform = 'translateX(' + tab.offsetLeft + 'px)';
   }
 
-  // 名字：先锁住旧宽度，换字后平滑展开到新宽度，再让文字淡入
-  function rename(text) {
-    var w0 = Math.round(nameEl.getBoundingClientRect().width);
-    nameEl.style.width = w0 + 'px';
-    nameEl.textContent = text;
-    var w1 = nameEl.scrollWidth;
-    nameEl.classList.remove('in');
-    void nameEl.offsetWidth;
-    requestAnimationFrame(function () {
-      nameEl.style.width = w1 + 'px';
-      nameEl.classList.add('in');
-    });
+  // 名字：宽度不用算，四个名字里最宽的那个直接定死；切换只换字
+  function setName(text) {
+    if (!text || text === curName) return;
+    var prev = curName;
+    curName = text;
+
+    nameEl.getAnimations({ subtree: true }).forEach(function (a) { a.cancel(); });
+    var oldLy = document.createElement('span');
+    oldLy.className = 'ly'; oldLy.textContent = prev;
+    var newLy = document.createElement('span');
+    newLy.className = 'ly'; newLy.textContent = text;
+    nameEl.replaceChildren(oldLy, newLy);
+
+    oldLy.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: 160, easing: 'ease-out', fill: 'forwards' });
+    newLy.animate(
+      [{ opacity: 0, transform: 'translateX(2px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 240, easing: 'ease-out', delay: 60, fill: 'backwards' });
+    // 放完（或被打断）都只留一层，别越积越多
+    setTimeout(function () { if (oldLy.isConnected) oldLy.remove(); }, 320);
   }
 
   tabs.forEach(function (tab) {
@@ -339,18 +349,37 @@ td.act button[disabled]{opacity:.35;cursor:default}
       });
       document.body.dataset.area = tab.dataset.area;
       slideTo(tab);
-      // 灰块先滑过去，名字跟着换（连点时只留最后一次）
-      clearTimeout(nameTimer);
-      nameTimer = setTimeout(function () { rename(tab.getAttribute('aria-label')); }, 150);
+      touched = true;
+      setName(tab.getAttribute('aria-label'));
     });
   });
 
   // 初始对齐（等字体落位再量）
-  requestAnimationFrame(function () {
+  function init() {
+    // 名字块宽度 = 四个名字里最宽的那个 + 左右内边距，之后一直不动
+    var ruler = document.createElement('span');
+    ruler.style.cssText = 'position:absolute;left:-9999px;top:0;white-space:nowrap;' +
+      'font-size:13px;letter-spacing:.01em';
+    document.body.appendChild(ruler);
+    var maxW = 0;
+    tabs.forEach(function (t) {
+      ruler.textContent = t.getAttribute('aria-label');
+      maxW = Math.max(maxW, ruler.getBoundingClientRect().width);
+    });
+    ruler.remove();
+    nameEl.style.width = Math.ceil(maxW) + 14 + 'px';
+
+    if (touched) return;              // 已经点过了就别把正在放的字打断
     var cur = document.querySelector('.tab[aria-current="page"]');
     slideTo(cur);
-    nameEl.style.width = 'auto';
-  });
+    curName = cur.getAttribute('aria-label');
+    var ly = document.createElement('span');
+    ly.className = 'ly';
+    ly.textContent = curName;
+    nameEl.replaceChildren(ly);
+  }
+  requestAnimationFrame(init);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(init);
   window.addEventListener('resize', function () {
     slideTo(document.querySelector('.tab[aria-current="page"]'));
   });
