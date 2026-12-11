@@ -93,6 +93,9 @@ body[data-view="mindmap"] .workspace{display:none}
   margin-bottom:8px;display:flex;align-items:center;gap:7px}
 .eyebrow::before{content:"";width:11px;height:2px;background:currentColor;display:inline-block}
 .hero h1{position:relative;overflow-wrap:anywhere}
+/* 大字下面一行小字：每日金句。位置、留白照 gpt 的 hero 说明行 */
+.quote{position:relative;margin:9px 0 0;max-width:40em;font-size:14px;line-height:1.5;color:var(--muted)}
+.quote-by{color:var(--quiet);font-size:12px;margin-left:8px;white-space:nowrap}
 .hero-diagram{position:relative;width:100%;max-height:174px;color:#9a9da4;justify-self:end}
 
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -185,7 +188,8 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <section class="hero" aria-label="标题">
     <div class="hero-text">
       <div class="eyebrow">ARIS / 工作台</div>
-      <h1>总览</h1>
+      <h1 id="greeting">早上好</h1>
+      <p class="quote"><span id="quote-text"></span><span class="quote-by" id="quote-by"></span></p>
     </div>
     <svg class="hero-diagram" viewBox="0 0 320 164" fill="none" aria-hidden="true">
       <path d="M70 82h55q14 0 14-14V54q0-14 14-14h14m-97 42h55q14 0 14 14v14q0 14 14 14h14m58-84h15q14 0 14 14v14q0 14 14 14h17m-60 42h15q14 0 14-14V96q0-14 14-14h17"
@@ -390,6 +394,57 @@ td.act button[disabled]{opacity:.35;cursor:default}
   }
   window.addEventListener('hashchange', syncView);
   syncView();
+
+  // 大字按时间打招呼；下面一行小字是每日金句（按当天取一条，零点自己换）
+  var QUOTES = [
+    ['不积跬步，无以至千里。', '荀子'],
+    ['千里之行，始于足下。', '老子'],
+    ['天下难事，必作于易；天下大事，必作于细。', '老子'],
+    ['合抱之木，生于毫末。', '老子'],
+    ['少则得，多则惑。', '老子'],
+    ['慎终如始，则无败事。', '老子'],
+    ['知之为知之，不知为不知，是知也。', '论语'],
+    ['工欲善其事，必先利其器。', '论语'],
+    ['学而不思则罔，思而不学则殆。', '论语'],
+    ['欲速则不达。', '论语'],
+    ['君子欲讷于言而敏于行。', '论语'],
+    ['三人行，必有我师焉。', '论语'],
+    ['凡事预则立，不预则废。', '礼记'],
+    ['流水不腐，户枢不蠹。', '吕氏春秋'],
+    ['博观而约取，厚积而薄发。', '苏轼'],
+    ['纸上得来终觉浅，绝知此事要躬行。', '陆游'],
+    ['山重水复疑无路，柳暗花明又一村。', '陆游'],
+    ['路漫漫其修远兮，吾将上下而求索。', '屈原']
+  ];
+
+  var greetEl = document.getElementById('greeting');
+  var quoteEl = document.getElementById('quote-text');
+  var quoteByEl = document.getElementById('quote-by');
+
+  function greetingAt(h) {
+    if (h < 5) return '夜深了';
+    if (h < 9) return '早上好';
+    if (h < 11) return '上午好';
+    if (h < 13) return '中午好';
+    if (h < 18) return '下午好';
+    if (h < 23) return '晚上好';
+    return '夜深了';
+  }
+
+  function tick() {
+    var now = new Date();
+    var g = greetingAt(now.getHours());
+    if (greetEl.textContent !== g) greetEl.textContent = g;
+
+    var dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 1)) / 864e5);
+    var q = QUOTES[dayOfYear % QUOTES.length];
+    if (quoteEl.textContent !== q[0]) {
+      quoteEl.textContent = q[0];
+      quoteByEl.textContent = '— ' + q[1];
+    }
+    setTimeout(tick, 60000);   // 开着过夜也会自己换
+  }
+  tick();
 </script>
 </body>
 </html>
