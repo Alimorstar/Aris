@@ -44,3 +44,6 @@ ui/*/src-tauri/gen/
 *.swp
 Thumbs.db
 desktop.ini
+
+# 预览面板看图时生成的索引文件，不是内容
+*.miora
