@@ -126,11 +126,25 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 body[data-view="mindmap"] .topbar{margin:calc(var(--edge) * .6) 0 0 calc(var(--edge) * .4);justify-content:flex-start}
 body[data-view="mindmap"] .bar,
 body[data-view="mindmap"] .appearance{padding:4px;border-radius:12px;box-shadow:var(--shadow-soft)}
-body[data-view="mindmap"] .workspace{display:none}
 
 /* ---------------- 主体 ---------------- */
-.workspace{width:min(var(--content),calc(100% - var(--edge) * 2));margin:0 auto;
+/* 一个分区一块画面，同一时刻只显示一块 */
+.workspace{position:relative;display:none;
+  width:min(var(--content),calc(100% - var(--edge) * 2));margin:0 auto;
   padding:calc(var(--edge) * 1.3) 0 var(--pad-b)}
+body[data-area="overview"] .ws-overview,
+body[data-area="manage"] .ws-manage,
+body[data-area="status"] .ws-overview,
+body[data-area="settings"] .ws-overview{display:block}
+body[data-view="mindmap"] .workspace{display:none}
+
+/* 换分区时的入场：一条 1px 竖线从左边扫到右边，线碰到的控件才浮上来。
+   每个换成份自己算延迟（按它的横坐标），所以右边的东西一定会等左边先出来。 */
+.scan{position:absolute;top:0;bottom:0;left:0;width:1px;opacity:0;pointer-events:none;z-index:5;
+  background:linear-gradient(to bottom,transparent 0,var(--line-strong) 16%,var(--line-strong) 84%,transparent 100%)}
+.rv{opacity:0;transform:translateY(7px)}
+.rv.on{opacity:1;transform:none;
+  transition:opacity .34s ease,transform .34s cubic-bezier(.34,.78,.28,1)}
 
 /* hero：大框留着用 —— 底比页面深一档、边几乎看不见；
    点阵从中间往右铺满整块区域（不是内嵌一个小方块），区域的形状由点给出来。 */
@@ -220,6 +234,87 @@ td.act button[disabled]{opacity:.35;cursor:default}
 .activity-row .cell{min-width:0}
 .activity-row strong{overflow-wrap:anywhere;display:block}
 .activity-row small{color:var(--muted);display:block;margin-top:1px;font-family:var(--mono);font-size:11px}
+
+/* ---------------- 管理 ---------------- */
+/* 照 GPT 那份的主界面搬：左边执行链列表、右边选中那条的详情。
+   编辑不在这里展开（那一步跳思维导图区），这里只管选、看、发起动作。 */
+.manage-grid{display:grid;grid-template-columns:minmax(0,392px) minmax(0,1fr);gap:14px;align-items:start}
+.list-head{display:flex;align-items:center;gap:9px;padding:12px 12px 12px 14px;
+  border-bottom:1px solid var(--line);flex:none}
+.list-head .count{font-size:13px;font-weight:650;font-variant-numeric:tabular-nums;color:var(--muted)}
+.list-head .glyph{width:28px;height:28px;border-radius:8px}
+.list-head .glyph svg{width:15px;height:15px}
+.list-head .icon-btn{margin-left:auto}
+.list-body{flex:1 1 auto;min-height:0;max-height:566px;overflow-y:auto;
+  overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none;padding-bottom:8px}
+.list-body::-webkit-scrollbar{width:0;height:0}
+
+.group{display:flex;align-items:center;gap:9px;padding:12px 14px 7px;
+  font-size:11px;font-weight:650;color:var(--quiet);letter-spacing:.05em}
+.group::after{content:"";flex:1;height:1px;background:var(--line)}
+
+.chain-list{list-style:none;margin:0;padding:0 7px}
+.chain{position:relative;display:flex;align-items:center;gap:10px;
+  padding:8px 10px;border-radius:10px;border:1px solid transparent;cursor:pointer;
+  transition:background .14s ease,border-color .14s ease}
+.chain:hover{background:var(--surface-2)}
+.chain[aria-selected="true"]{background:var(--surface-2);border-color:var(--line)}
+/* 选中那条在最左边留一道竖条，比整块上色更省；竖条压在卡片内侧，不和边框叠成双线 */
+.chain[aria-selected="true"]::before{content:"";position:absolute;left:4px;top:12px;bottom:12px;
+  width:2px;border-radius:2px;background:var(--accent)}
+.chain .glyph{width:31px;height:31px;border-radius:9px;background:var(--surface);border:1px solid var(--line);
+  color:var(--muted);flex:none}
+.chain .glyph svg{width:16px;height:16px;stroke-width:2}
+.chain[aria-selected="true"] .glyph{background:var(--accent-soft);border-color:var(--line-strong);color:var(--text)}
+.chain-main{min-width:0;flex:1}
+.chain-title{display:block;font-size:13.5px;font-weight:650;line-height:1.3;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chain-facts{display:flex;align-items:center;gap:5px;margin-top:2px;
+  font-size:11px;color:var(--quiet);font-variant-numeric:tabular-nums}
+.chain-facts svg{width:12px;height:12px;color:var(--quiet);stroke-width:2.2}
+.chain-facts .sep{width:1px;height:9px;background:var(--line-strong);margin:0 2px}
+/* 状态点：形状 + 灰度两重区分，不靠颜色也能看懂 */
+.dot{width:7px;height:7px;border-radius:50%;flex:none;margin-left:8px;
+  background:var(--muted);transition:background .2s ease,box-shadow .2s ease}
+.dot.idle{background:transparent;border:1px solid var(--line-strong)}
+.dot.fail{background:var(--fail);width:6px;height:6px;border-radius:1.5px}
+.dot.run{background:var(--text);box-shadow:0 0 0 2px var(--indicator);
+  animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 2px var(--indicator)}50%{box-shadow:0 0 0 4px var(--surface-2)}}
+
+.detail{position:relative;min-height:330px;overflow:hidden}
+.detail-layer{position:relative}
+.detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:18px 20px 0}
+.detail-head h2{font-size:19px;letter-spacing:-.022em;line-height:1.25}
+.detail-head .badge{margin-top:2px}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:15px 20px 0}
+.fact{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:10px;
+  border:1px solid var(--line);background:var(--surface-2);min-width:0}
+.fact svg{width:15px;height:15px;color:var(--muted);flex:none;stroke-width:1.9}
+.fact .v{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.acts{display:flex;align-items:center;gap:8px;padding:16px 20px 2px}
+.act-btn{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  border:1px solid var(--line);background:var(--surface);color:var(--muted);
+  transition:background .14s ease,border-color .14s ease,color .14s ease}
+.act-btn svg{width:16px;height:16px;stroke-width:1.9}
+.act-btn:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--text)}
+.act-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.act-btn.primary:hover{opacity:.88}
+.struct-wrap{margin:16px 20px 18px;padding-top:13px;border-top:1px solid var(--line)}
+.struct-head{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:650;
+  color:var(--quiet);letter-spacing:.05em}
+.struct-head svg{width:13px;height:13px;stroke-width:2.2}
+.struct{list-style:none;margin:9px 0 0;padding:0;display:grid;gap:6px}
+.struct li{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;
+  border:1px solid var(--line);background:var(--surface);
+  transition:background .14s ease,border-color .14s ease}
+.struct li:hover{background:var(--surface-2);border-color:var(--line-strong)}
+.struct .idx{font:11px var(--mono);color:var(--quiet);flex:none}
+.struct .name{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.struct .n{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--quiet);
+  font-variant-numeric:tabular-nums;flex:none}
+.struct .n svg{width:12px;height:12px;stroke-width:2.1}
 </style>
 </head>
 <body data-area="overview">
@@ -228,7 +323,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <symbol id="i-console" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></symbol>
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h10M18 8h2M4 16h4M12 16h8"/><circle cx="16" cy="8" r="2"/><circle cx="10" cy="16" r="2"/></symbol>
-  <symbol id="i-chain" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.4"/><circle cx="18" cy="17" r="2.4"/><path d="M8.4 8.4c3.6 1.4 3.6 6 7.2 7.2"/></symbol>
+  <symbol id="i-chain" viewBox="0 0 24 24"><path d="M10.2 13.8 7.4 16.6a3.3 3.3 0 0 1-4.7-4.7l2.8-2.8"/><path d="M13.8 10.2l2.8-2.8a3.3 3.3 0 0 1 4.7 4.7l-2.8 2.8"/><path d="M9.2 14.8l5.6-5.6"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
@@ -238,6 +333,13 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 13l4 4 10-10"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.2 13.6A8.3 8.3 0 0 1 10.4 3.8a8.4 8.4 0 1 0 9.8 9.8z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.6 15.6 20 20"/></symbol>
+  <symbol id="i-task" viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></symbol>
+  <symbol id="i-node" viewBox="0 0 24 24"><rect x="3" y="8.5" width="7" height="7" rx="2.2"/><rect x="14" y="8.5" width="7" height="7" rx="2.2"/><path d="M10.2 12h3.6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></symbol>
 </svg>
 
 <header class="topbar">
@@ -261,8 +363,8 @@ td.act button[disabled]{opacity:.35;cursor:default}
   </div>
 </header>
 
-<main class="workspace">
-  <section class="hero" aria-label="标题">
+<main class="workspace ws-overview">
+  <section class="hero rv" aria-label="标题">
     <div class="hero-text">
       <div class="eyebrow">ARIS / 工作台</div>
       <h1 id="greeting">早上好</h1>
@@ -286,25 +388,25 @@ td.act button[disabled]{opacity:.35;cursor:default}
   </section>
 
   <section class="metrics" aria-label="指标">
-    <div class="card metric">
+    <div class="card metric rv">
       <div class="metric-name">执行链</div>
       <div class="metric-value">4</div>
       <div class="metric-hint">3 条已启用</div>
       <div class="glyph"><svg class="i"><use href="#i-chain"/></svg></div>
     </div>
-    <div class="card metric">
+    <div class="card metric rv">
       <div class="metric-name">运行中</div>
       <div class="metric-value">1</div>
       <div class="metric-hint">并发上限 2</div>
       <div class="glyph"><svg class="i"><use href="#i-play"/></svg></div>
     </div>
-    <div class="card metric">
+    <div class="card metric rv">
       <div class="metric-name">最近失败</div>
       <div class="metric-value">1</div>
       <div class="metric-hint">最近 3 次记录</div>
       <div class="glyph"><svg class="i"><use href="#i-warn"/></svg></div>
     </div>
-    <div class="card metric">
+    <div class="card metric rv">
       <div class="metric-name">最近计划</div>
       <div class="metric-value">03:00</div>
       <div class="metric-hint">12/12</div>
@@ -313,7 +415,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
   </section>
 
   <div class="dashboard-grid">
-    <section class="panel" aria-label="即将运行">
+    <section class="panel rv" aria-label="即将运行">
       <div class="panel-head">
         <h2>即将运行</h2>
         <button class="icon-btn" aria-label="全部"><svg class="i"><use href="#i-arrow"/></svg></button>
@@ -357,7 +459,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
       </div>
     </section>
 
-    <section class="panel" aria-label="运行动态">
+    <section class="panel rv" aria-label="运行动态">
       <div class="panel-head">
         <h2>运行动态</h2>
         <button class="icon-btn" aria-label="历史"><svg class="i"><use href="#i-arrow"/></svg></button>
@@ -386,6 +488,26 @@ td.act button[disabled]{opacity:.35;cursor:default}
         </li>
       </ul>
       </div>
+    </section>
+  </div>
+</main>
+
+<!-- 管理：左边执行链列表、右边选中那条的详情。编辑那一步跳思维导图区，不在这里展开 -->
+<main class="workspace ws-manage" aria-label="管理">
+  <div class="manage-grid">
+    <section class="panel rv" aria-label="执行链">
+      <div class="list-head">
+        <span class="glyph"><svg class="i"><use href="#i-chain"/></svg></span>
+        <span class="count" id="chain-count">6</span>
+        <button class="icon-btn" id="btn-new" aria-label="新建执行链" title="新建执行链">
+          <svg class="i"><use href="#i-plus"/></svg>
+        </button>
+      </div>
+      <div class="list-body" id="chain-list"></div>
+    </section>
+
+    <section class="panel detail rv" id="detail" aria-label="执行链详情">
+      <div class="detail-layer" id="detail-layer"></div>
     </section>
   </div>
 </main>
@@ -436,6 +558,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
       slideTo(tab);
       touched = true;
       setName(tab.getAttribute('aria-label'));
+      enterArea(tab.dataset.area);
     });
   });
 
@@ -549,6 +672,188 @@ td.act button[disabled]{opacity:.35;cursor:default}
     setTimeout(tick, 60000);   // 开着过夜也会自己换
   }
   tick();
+
+  // ---------------- 分区进场 ----------------
+  // 一条 1px 竖线从内容区左边扫到右边。控件按自己的横坐标排队：线走到哪一列，
+  // 那一列的控件就依次浮上来；同一列里有几个就按上下错开一点点，线在那一列稍停。
+  // 这样不会出现「线已经过去了、东西还没出来」。
+  var SCAN_MS = 620;
+
+  function revealIn(ws) {
+    if (!ws) return;
+    var items = [].slice.call(ws.querySelectorAll('.rv'));
+    var line = ws.querySelector('.scan');
+    if (!line) {
+      line = document.createElement('span');
+      line.className = 'scan';
+      line.setAttribute('aria-hidden', 'true');
+      ws.appendChild(line);
+    }
+    if (!items.length) return;
+
+    if (ws._scanTimers) ws._scanTimers.forEach(clearTimeout);
+    ws._scanTimers = [];
+
+    items.forEach(function (el) {
+      el.classList.remove('on');
+      el.style.transitionDelay = '0ms';
+    });
+    void ws.offsetWidth;                       // 先落回初始那一帧，再重新起
+
+    var base = ws.getBoundingClientRect().left;
+    var list = items.map(function (el) {
+      var r = el.getBoundingClientRect();
+      return { el: el, x: Math.max(0, Math.round(r.left - base)), y: r.top };
+    }).sort(function (a, b) {
+      return Math.abs(a.x - b.x) < 6 ? a.y - b.y : a.x - b.x;
+    });
+
+    var step = Math.max(36, Math.round(SCAN_MS / list.length));
+    line.style.transition = 'none';
+    line.style.transform = 'translateX(0)';
+    line.style.opacity = '1';
+
+    list.forEach(function (o, i) {
+      ws._scanTimers.push(setTimeout(function () {
+        o.el.style.transitionDelay = '0ms';
+        o.el.classList.add('on');
+        line.style.transition = 'transform ' + step + 'ms linear';
+        line.style.transform = 'translateX(' + o.x + 'px)';
+      }, i * step));
+    });
+
+    // 最后一个到位后，线接着走完剩下的路再淡掉
+    var tail = list.length * step;
+    ws._scanTimers.push(setTimeout(function () {
+      line.style.transition = 'transform 240ms linear,opacity .28s ease';
+      line.style.transform = 'translateX(' + (ws.clientWidth - 1) + 'px)';
+      line.style.opacity = '0';
+    }, tail));
+    ws._scanTimers.push(setTimeout(function () {
+      line.style.transition = 'none';
+      line.style.transform = 'translateX(0)';
+    }, tail + 700));
+  }
+
+  function enterArea(name) {
+    var ws = document.querySelector('.ws-' + name) || document.querySelector('.ws-overview');
+    if (!ws) return;
+    window.scrollTo(0, 0);
+    revealIn(ws);
+  }
+
+  requestAnimationFrame(function () {
+    revealIn(document.querySelector('.ws-overview'));
+  });
+
+  // ---------------- 管理 ----------------
+  // 照 GPT 那份的主界面：左列表、右详情。数据先本地造，不连后端。
+  var CHAINS = [
+    { id: 'c1', name: '每日备份', group: '常规', st: 'ok', sched: '每日 03:00', next: '12-12 03:00',
+      tasks: [['检查数据源', 2], ['打包并上传', 2]] },
+    { id: 'c2', name: '游戏日常', group: '常规', st: 'manual', sched: '手动触发', next: '—',
+      tasks: [['启动脚本', 2]] },
+    { id: 'c3', name: '每周归档', group: '常规', st: 'idle', sched: '每日 04:30', next: '—',
+      tasks: [['归并目录', 3]] },
+    { id: 'c4', name: '临时巡检', group: '临时', st: 'fail', sched: '手动触发', next: '—',
+      tasks: [['探测端口', 2], ['写报告', 1]] }
+  ];
+  var ST = { ok: '就绪', run: '运行中', fail: '失败', idle: '已停用', manual: '手动' };
+  var curId = 'c1';
+  var listEl = document.getElementById('chain-list');
+  var detailEl = document.getElementById('detail');
+  var countEl = document.getElementById('chain-count');
+
+  function chainHTML(c) {
+    var tn = c.tasks.length;
+    var nn = c.tasks.reduce(function (a, t) { return a + t[1]; }, 0);
+    var icon = c.group === '临时' ? 'i-bolt' : 'i-chain';
+    return '<li class="chain rv" data-id="' + c.id + '" role="option" aria-selected="' +
+      (c.id === curId) + '"><span class="glyph"><svg class="i"><use href="#' + icon + '"/></svg></span>' +
+      '<span class="chain-main"><span class="chain-title">' + c.name + '</span>' +
+      '<span class="chain-facts"><svg class="i"><use href="#i-task"/></svg>' + tn +
+      '<span class="sep"></span><svg class="i"><use href="#i-node"/></svg>' + nn + '</span></span>' +
+      '<span class="dot ' + c.st + '" aria-hidden="true"></span></li>';
+  }
+
+  function renderList() {
+    var html = '';
+    ['常规', '临时'].forEach(function (g) {
+      var arr = CHAINS.filter(function (c) { return c.group === g; });
+      if (!arr.length) return;
+      html += '<div class="group">' + g + '</div><ul class="chain-list" role="listbox">' +
+        arr.map(chainHTML).join('') + '</ul>';
+    });
+    listEl.innerHTML = html;
+    countEl.textContent = CHAINS.length;
+  }
+
+  function detailHTML(c) {
+    var tasks = c.tasks.map(function (t, i) {
+      return '<li><span class="idx">' + String(i + 1).padStart(2, '0') + '</span>' +
+        '<span class="name">' + t[0] + '</span>' +
+        '<span class="n"><svg class="i"><use href="#i-node"/></svg>' + t[1] + '</span></li>';
+    }).join('');
+    return '<div class="detail-head rv"><h2>' + c.name + '</h2>' +
+      '<span class="badge ' + c.st + '"><i></i>' + ST[c.st] + '</span></div>' +
+      '<div class="facts rv">' +
+        '<div class="fact"><svg class="i"><use href="#i-cal"/></svg><span class="v">' + c.sched + '</span></div>' +
+        '<div class="fact"><svg class="i"><use href="#i-clock"/></svg><span class="v">' + c.next + '</span></div>' +
+      '</div>' +
+      '<div class="acts rv">' +
+        '<button class="act-btn primary" aria-label="运行" title="运行"><svg class="i"><use href="#i-play"/></svg></button>' +
+        '<button class="act-btn" data-edit aria-label="编辑" title="编辑"><svg class="i"><use href="#i-pen"/></svg></button>' +
+        '<button class="act-btn" aria-label="日志" title="日志"><svg class="i"><use href="#i-log"/></svg></button>' +
+        '<button class="act-btn" style="margin-left:auto" aria-label="更多" title="更多"><svg class="i"><use href="#i-dots"/></svg></button>' +
+      '</div>' +
+      '<div class="struct-wrap rv"><div class="struct-head"><svg class="i"><use href="#i-task"/></svg>' +
+        c.tasks.length + '</div><ul class="struct">' + tasks + '</ul></div>';
+  }
+
+  // 换详情用顶栏那个字的动画：旧的一层淡出，新的一层晚 60ms、从右 2px 淡入。
+  // 旧层压成绝对定位，不会把新内容顶下去。
+  function showDetail(id, animate) {
+    var c = CHAINS.filter(function (x) { return x.id === id; })[0];
+    if (!c) return;
+    var old = document.getElementById('detail-layer');
+    var next = document.createElement('div');
+    next.className = 'detail-layer';
+    next.id = 'detail-layer';
+    next.innerHTML = detailHTML(c);
+    // 详情是整层换的，里面的小块的入场交给整层这次淡入，不单独再等一次扫描
+    [].forEach.call(next.querySelectorAll('.rv'), function (el) { el.classList.add('on'); });
+
+    if (!animate || !old) {
+      if (old) old.remove();
+      detailEl.appendChild(next);
+      return;
+    }
+    old.id = '';
+    old.style.cssText = 'position:absolute;top:0;left:0;right:0';
+    detailEl.appendChild(next);
+    old.animate([{ opacity: 1 }, { opacity: 0 }],
+      { duration: 160, easing: 'ease-out', fill: 'forwards' });
+    next.animate([{ opacity: 0, transform: 'translateX(2px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 240, easing: 'ease-out', delay: 60, fill: 'backwards' });
+    setTimeout(function () { if (old.isConnected) old.remove(); }, 330);
+  }
+
+  listEl.addEventListener('click', function (e) {
+    var li = e.target.closest('.chain');
+    if (!li || li.dataset.id === curId) return;
+    curId = li.dataset.id;
+    [].forEach.call(listEl.querySelectorAll('.chain'), function (x) {
+      x.setAttribute('aria-selected', String(x.dataset.id === curId));
+    });
+    showDetail(curId, true);
+  });
+
+  detailEl.addEventListener('click', function (e) {
+    if (e.target.closest('[data-edit]')) location.hash = '#mindmap';
+  });
+
+  renderList();
+  showDetail(curId, false);
 </script>
 </body>
 </html>
