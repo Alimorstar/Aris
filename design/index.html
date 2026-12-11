@@ -58,17 +58,21 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 
 /* ---------------- 顶部两块浮动控件 ----------------
-   外面这层只负责把它们排到右上角（右边缘跟内容区右边缘对齐，
-   --gutter 就是内容两侧留白），自己不上色、不画边框。
+   外面这层只负责把两块分到内容区的两端（--gutter 就是内容两侧留白），
+   自己不上色、不画边框：左端放分区块、右端放亮暗块，中间留空。
    里面是两块独立的圆角矩形，各有各的父块：
      左 .bar         4 个分区按钮 + 当前分区名
      右 .appearance  一个亮暗切换按钮（点一下换一次，不是滑块）
    位置固定，四个分区怎么切都不动；进「任务编辑」的思维导图节点设计区时
-   整排收到左边缘，两块都还在，只是收到刚好包住自己。 */
-.topbar{position:sticky;top:14px;z-index:20;width:max-content;
-  margin:14px var(--gutter) 0 auto;
-  display:flex;align-items:center;gap:8px;
-  transition:margin .22s ease}
+   两块一起收到左边缘、挨着排。 */
+.topbar{position:sticky;top:14px;z-index:20;
+  margin:14px var(--gutter) 0;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  transition:margin .22s ease;
+  /* 这层横跨整个内容宽，但它自己不接收鼠标：不然浮起来后会挡住画面里的点击。
+     真正可点的只有里面的两块。 */
+  pointer-events:none}
+.topbar > *{pointer-events:auto}
 .bar{display:flex;align-items:center;padding:6px;
   background:var(--surface);border:1px solid var(--line);border-radius:14px;
   box-shadow:var(--shadow-bar);
@@ -114,7 +118,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 :root[data-theme="dark"] .theme-btn .th-sun{opacity:0;transform:scale(.72) rotate(28deg)}
 :root[data-theme="dark"] .theme-btn .th-moon{opacity:1;transform:none}
 
-body[data-view="mindmap"] .topbar{margin:8px 0 0 6px}
+body[data-view="mindmap"] .topbar{margin:8px 0 0 6px;justify-content:flex-start}
 body[data-view="mindmap"] .bar,
 body[data-view="mindmap"] .appearance{padding:4px;border-radius:12px;box-shadow:var(--shadow-soft)}
 body[data-view="mindmap"] .workspace{display:none}
