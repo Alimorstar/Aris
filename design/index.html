@@ -6,22 +6,15 @@
 <title>总览</title>
 <style>
 :root{
-  color-scheme: light dark;
-  --bg:#f5f5f6; --surface:#fff; --surface-2:#fafafa; --line:#e4e4e8; --line-strong:#d2d3d8;
+  /* 开发阶段：固定白底 + 灰度，不跟随系统亮暗。定稿后再接主题接口。 */
+  color-scheme: light;
+  --bg:#fff; --surface:#fff; --surface-2:#f6f7f8; --line:#e6e7ea; --line-strong:#d4d6db;
   --text:#14151a; --muted:#6b6e77; --quiet:#8f929b;
-  --accent:#1a1b21; --on-accent:#fff; --accent-soft:#ececef;
-  --ok:#2d7a4f; --fail:#b4342f; --run:#3a5fa8; --idle:#8f929b;
+  --accent:#1a1b21; --on-accent:#fff; --accent-soft:#f0f1f3;
+  --ok:#3f3f46; --fail:#8a8f98; --run:#14151a; --idle:#8f929b;
   --r:14px; --r-s:8px; --r-tag:6px;
   --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
   --mono:"Cascadia Mono",Consolas,monospace;
-}
-@media (prefers-color-scheme: dark){
-  :root{
-    --bg:#101114; --surface:#17181d; --surface-2:#1c1d23; --line:#2a2c33; --line-strong:#33353d;
-    --text:#eceef2; --muted:#8d9099; --quiet:#6f727b;
-    --accent:#f0f1f5; --on-accent:#16171c; --accent-soft:#23252c;
-    --ok:#63b884; --fail:#e07a74; --run:#8aa6e0; --idle:#6f727b;
-  }
 }
 *{box-sizing:border-box}
 html,body{margin:0;min-height:100%}
@@ -52,6 +45,16 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .icon-btn.solid{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 
 .wrap{max-width:1360px;margin:0 auto;padding:22px 22px 40px}
+
+.hero{background:var(--surface-2);border:1px solid var(--line);border-radius:calc(var(--r) + 2px);
+  display:grid;grid-template-columns:minmax(0,1fr) 320px;align-items:center;gap:16px;
+  padding:18px 22px;margin-bottom:12px;overflow:hidden}
+.hero h1{margin:0;font-size:26px;font-weight:500;letter-spacing:-.02em}
+.hero .deco{width:320px;height:164px;color:var(--quiet);justify-self:end}
+.hero .deco .dots{opacity:.5}
+.hero .deco .wire{stroke-width:2;opacity:.55}
+.hero .deco rect{fill:var(--surface);stroke:var(--line-strong);stroke-width:1}
+.hero .deco .glyph{stroke-width:2}
 
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
@@ -140,6 +143,30 @@ td.act button[disabled]{opacity:.35;cursor:default}
 </div>
 
 <main class="wrap">
+  <section class="hero" aria-label="标题">
+    <h1>总览</h1>
+    <svg class="deco" viewBox="0 0 320 164" fill="none" aria-hidden="true">
+      <defs>
+        <pattern id="dotgrid" width="12" height="12" patternUnits="userSpaceOnUse">
+          <circle cx="2" cy="2" r="1" fill="currentColor" opacity=".22"/>
+        </pattern>
+      </defs>
+      <rect class="dots" x="8" y="4" width="304" height="154" rx="16" fill="url(#dotgrid)"/>
+      <path class="wire" d="M70 82h55q14 0 14-14V54q0-14 14-14h14m-97 42h55q14 0 14 14v14q0 14 14 14h14m58-84h15q14 0 14 14v14q0 14 14 14h17m-60 42h15q14 0 14-14V96q0-14 14-14h17" stroke="currentColor"/>
+      <g>
+        <rect x="25" y="58" width="46" height="48" rx="11"/>
+        <rect x="165" y="22" width="62" height="36" rx="9"/>
+        <rect x="165" y="106" width="62" height="36" rx="9"/>
+        <rect x="276" y="66" width="32" height="32" rx="8"/>
+      </g>
+      <g class="glyph" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m43 73 14 9-14 9V73Z"/>
+        <path d="M183 39h5m6 0h17m-28 84h5m6 0h17m75-42 4 4 8-8"/>
+        <circle cx="139" cy="82" r="3" fill="currentColor" stroke="none"/>
+      </g>
+    </svg>
+  </section>
+
   <section class="metrics" aria-label="指标">
     <div class="card">
       <div>
