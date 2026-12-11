@@ -114,10 +114,11 @@ body[data-view="mindmap"] .workspace{display:none}
   overflow:hidden;min-width:0;display:flex;flex-direction:column}
 .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;
   padding:15px 16px;flex-wrap:wrap;flex:none}
-/* 面板正文：最多 7 行高（表头 39 + 7×59 = 452），再多就在面板里自己滚。
-   滚动条不画出来（scrollbar-width / ::-webkit-scrollbar 都藏掉），
+/* 面板正文：表头 39 + 6 整行×59 + 第 7 行露出半行(29) = 423。
+   故意留半行被裁掉，是要让人看出下面还有东西——滚动条是藏起来的，
+   没有这个切口就没有任何"还能往下"的暗示。
    指针落在里面才滚面板，滚到头不会带着整页一起跑。 */
-.panel-body{flex:1 1 auto;min-height:0;max-height:452px;overflow-y:auto;
+.panel-body{flex:1 1 auto;min-height:0;max-height:423px;overflow-y:auto;
   overscroll-behavior:contain;scrollbar-width:none;-ms-overflow-style:none}
 .panel-body::-webkit-scrollbar{width:0;height:0}
 .icon-btn{width:28px;height:28px;border-radius:var(--r-s);display:grid;place-items:center;
