@@ -38,8 +38,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 /* ---------------- 区域切换栏 ----------------
    浮在画面上的一块圆角矩形，不贴屏幕边缘，也不通栏。
    只保留 4 个分区按钮：没有品牌图标、没有连接状态、没有新建。
-   进设计区时它不消失，只是收到刚好包住这四个按钮，贴到左上
-   （桌面版则紧贴最小化 / 最大化 / 关闭 那三个按钮的右边）。 */
+   位置就固定在这一处，四个分区怎么切都不动它。
+   只有进入「任务编辑」的思维导图节点设计区时才收到最边缘，避免遮挡画布 ——
+   那时它也不消失，只是收到刚好包住这四个按钮。 */
 .bar{position:sticky;top:14px;z-index:20;width:max-content;
   margin:14px 0 0 var(--gutter);
   display:flex;align-items:center;padding:6px;
@@ -55,9 +56,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tab:active{background:#eceef0}
 .tab[aria-current="page"]{background:#e8eaed;border-color:#dbdde2;color:var(--text)}  /* 选中：比悬浮重一档 */
 
-body[data-area="design"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
+body[data-view="mindmap"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
   box-shadow:0 1px 2px rgba(20,21,26,.06)}
-body[data-area="design"] .workspace{display:none}
+body[data-view="mindmap"] .workspace{display:none}
 
 /* ---------------- 主体 ---------------- */
 .workspace{width:min(var(--content),calc(100% - 32px));margin:0 auto;padding:18px 0 44px}
@@ -159,7 +160,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
   <div class="tabs">
     <button class="tab" data-area="overview" aria-current="page" aria-label="总览"><svg class="i"><use href="#i-grid"/></svg></button>
     <button class="tab" data-area="console" aria-label="控制台"><svg class="i"><use href="#i-console"/></svg></button>
-    <button class="tab" data-area="design" aria-label="设计区"><svg class="i"><use href="#i-pen"/></svg></button>
+    <button class="tab" data-area="editor" aria-label="编辑管理区"><svg class="i"><use href="#i-pen"/></svg></button>
     <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
   </div>
 </nav>
@@ -289,7 +290,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
 </main>
 
 <script>
-  // 分区切换：切换栏本身不隐藏，只换选中态；进设计区时由 CSS 收到贴左上。
+  // 分区切换：只换选中态，切换栏位置一律不动。
   document.querySelectorAll('.tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
       document.querySelectorAll('.tab').forEach(function (t) {
@@ -299,6 +300,13 @@ td.act button[disabled]{opacity:.35;cursor:default}
       document.body.dataset.area = tab.dataset.area;
     });
   });
+
+  // 任务编辑：进思维导图节点设计区才把切换栏收到最边缘（地址后加 #mindmap 可试）。
+  function syncView() {
+    document.body.dataset.view = location.hash === '#mindmap' ? 'mindmap' : '';
+  }
+  window.addEventListener('hashchange', syncView);
+  syncView();
 </script>
 </body>
 </html>
