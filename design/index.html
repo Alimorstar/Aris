@@ -26,7 +26,12 @@
   --shadow-soft:0 1px 2px rgba(20,21,26,.06);
   --r:12px; --r-s:8px; --r-tag:6px; --unit:8px;
   --content:1200px;
-  --gutter:max(16px,calc((100% - var(--content)) / 2));
+  /* 控件与屏幕边缘之间的空隙：不写死，跟窗口宽度一起变（窗口/系统缩放变大，缝也跟着变宽），
+     但有上下限，窄屏不至于贴边、超宽屏不至于空得荒唐。 */
+  --edge:clamp(14px, .95vw, 26px);
+  /* 内容区底部的留白，同样按视口算 */
+  --pad-b:clamp(40px, calc(var(--edge) * 3), 72px);
+  --gutter:max(var(--edge),calc((100% - var(--content)) / 2));
   --font:Inter,"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
   --mono:"Cascadia Mono",Consolas,"SFMono-Regular",monospace;
 }
@@ -65,8 +70,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
      右 .appearance  一个亮暗切换按钮（点一下换一次，不是滑块）
    位置固定，四个分区怎么切都不动；进「任务编辑」的思维导图节点设计区时
    两块一起收到左边缘、挨着排。 */
-.topbar{position:sticky;top:14px;z-index:20;
-  margin:14px var(--gutter) 0;
+.topbar{position:sticky;top:var(--edge);z-index:20;
+  margin:var(--edge) var(--gutter) 0;
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   transition:margin .22s ease;
   /* 这层横跨整个内容宽，但它自己不接收鼠标：不然浮起来后会挡住画面里的点击。
@@ -118,13 +123,14 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 :root[data-theme="dark"] .theme-btn .th-sun{opacity:0;transform:scale(.72) rotate(28deg)}
 :root[data-theme="dark"] .theme-btn .th-moon{opacity:1;transform:none}
 
-body[data-view="mindmap"] .topbar{margin:8px 0 0 6px;justify-content:flex-start}
+body[data-view="mindmap"] .topbar{margin:calc(var(--edge) * .6) 0 0 calc(var(--edge) * .4);justify-content:flex-start}
 body[data-view="mindmap"] .bar,
 body[data-view="mindmap"] .appearance{padding:4px;border-radius:12px;box-shadow:var(--shadow-soft)}
 body[data-view="mindmap"] .workspace{display:none}
 
 /* ---------------- 主体 ---------------- */
-.workspace{width:min(var(--content),calc(100% - 32px));margin:0 auto;padding:18px 0 44px}
+.workspace{width:min(var(--content),calc(100% - var(--edge) * 2));margin:0 auto;
+  padding:calc(var(--edge) * 1.3) 0 var(--pad-b)}
 
 /* hero：大框留着用 —— 底比页面深一档、边几乎看不见；
    点阵从中间往右铺满整块区域（不是内嵌一个小方块），区域的形状由点给出来。 */
