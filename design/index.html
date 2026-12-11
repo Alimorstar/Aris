@@ -26,7 +26,7 @@ html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.55 var(--font);
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 h1,h2,h3,p{margin:0}
-h1{font-size:clamp(28px,3vw,40px);line-height:1.18;letter-spacing:-.04em}
+h1{font-size:40px;line-height:1.18;letter-spacing:-.04em}   /* 固定，不跟窗口缩放 */
 h2{font-size:17px;letter-spacing:-.015em}
 h3{font-size:14px}
 small{font-size:12px}
@@ -55,6 +55,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tab:hover{background:#f5f6f7;border-color:#eaeaee;color:var(--text)}   /* 悬浮：一个灰底框 */
 .tab:active{background:#eceef0}
 .tab[aria-current="page"]{background:#e8eaed;border-color:#dbdde2;color:var(--text)}  /* 选中：比悬浮重一档 */
+/* 按钮组右边：当前分区的名字，只读，跟着选中项换 */
+.area-name{padding:0 4px 0 10px;font-size:13px;color:var(--muted);white-space:nowrap;letter-spacing:.01em}
 
 body[data-view="mindmap"] .bar{margin:8px 0 0 6px;padding:4px;border-radius:12px;
   box-shadow:0 1px 2px rgba(20,21,26,.06)}
@@ -68,7 +70,7 @@ body[data-view="mindmap"] .workspace{display:none}
 .hero{position:relative;border:1px solid var(--hero-line);background:var(--hero);
   border-radius:calc(var(--r) + 3px);min-height:206px;overflow:hidden;
   display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,34%);
-  align-items:center;gap:10px;padding:24px clamp(22px,3vw,34px);margin-bottom:15px}
+  align-items:center;gap:10px;padding:24px 34px;margin-bottom:15px}
 .hero::before{content:"";position:absolute;inset:0;pointer-events:none;
   background-image:radial-gradient(circle at 1px 1px,var(--deco) 1px,transparent 1.5px);
   background-size:12px 12px;opacity:.7;
@@ -163,6 +165,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
     <button class="tab" data-area="editor" aria-label="编辑管理区"><svg class="i"><use href="#i-pen"/></svg></button>
     <button class="tab" data-area="settings" aria-label="设置"><svg class="i"><use href="#i-sliders"/></svg></button>
   </div>
+  <span class="area-name" id="area-name">总览</span>
 </nav>
 
 <main class="workspace">
@@ -298,6 +301,7 @@ td.act button[disabled]{opacity:.35;cursor:default}
         else t.removeAttribute('aria-current');
       });
       document.body.dataset.area = tab.dataset.area;
+      document.getElementById('area-name').textContent = tab.getAttribute('aria-label');
     });
   });
 
