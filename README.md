@@ -153,4 +153,9 @@ node design/smoke.cjs       # 用独立 Edge 上下文验收成品；加 index.h
 - Python 节点图标为参照 Python Software Foundation 双蛇标志重绘的单色描边 SVG，不是官方素材
 - `ui/` 下的四份前端方案（gpt / claude / minimax / deepseek）是并行做的参考实现，仅作对照
 
-本仓库暂未附带 `LICENSE` 文件；如要作为开源项目发布，请先选定许可协议。
+---
+
+## 许可证
+
+本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 发布，全文见 [`LICENSE`](LICENSE)。
+通过网络向他人提供本程序（或其修改版）的服务时，同样需要按 AGPL-3.0 提供对应源码。
