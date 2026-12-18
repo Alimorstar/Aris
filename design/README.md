@@ -1,4 +1,15 @@
-# design · 我自己的界面设计
+# Aris · 工作台
+
+直接双击 `Aris.html` 即可使用单文件成品。目录版入口是 `index.html`；浏览器按文件地址隔离存储，请固定使用同一入口。迁移时可在「设置」中导出全部 JSON，再在新入口中选择导入。清理浏览器数据前请备份。
+
+- 「管理 → 每日备份」可查看带分支的只读小图。点任务标题旁的铅笔进入编辑器。Ctrl + 左键点击控件查阅对应章节。
+- 浏览器显示「本地演示」：编辑可保存，播放只模拟成功路径，不执行 Python，不定时调度。后端的实际数据与演示数据分开。
+- 桌面版复用项目现有 Tauri 2 通信壳。在安装 Rust MSVC、Windows 构建工具和 WebView2 的环境里执行 `pwsh -File desktop.ps1`，输出 `ArisUI.exe`。桌面端不自动启动后端，需独立启动 Aris 服务。只生成待嵌入静态资源可加 `-StageOnly`。
+- `node release.mjs` 重新生成单文件。修改 CodeMirror 入口后先运行 `node build.mjs`，依赖来自项目 ui/gpt 的 node_modules。许可见 assets/licenses.txt。运行 `node smoke.cjs` 以独立 Edge 上下文验收成品；加参数 `index.html` 验收目录版。
+
+---
+
+## 原始设计记录（下文是早期画布说明，不代表当前实现）
 
 这个目录只放**我自己设计**的东西，不是四份参考实现的副本。参考实现和它们的说明在 `ui/` 与 `doc/24-界面设计说明.md`。
 

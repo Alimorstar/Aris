@@ -1,0 +1,513 @@
+/* All coordinates inside the world are unscaled CSS pixels. */
+.acv {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  outline: none;
+  background-color: var(--hero);
+  color: var(--text);
+  font: 14px/1.5 var(--font);
+  background-image: radial-gradient(circle, var(--line-strong) 0.85px, transparent 1.15px);
+  touch-action: none;
+  user-select: none;
+  container-type: size;
+}
+.acv *,
+.acv *::before,
+.acv *::after {
+  box-sizing: border-box;
+}
+.acv button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  border: 0;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.acv button:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+.acv button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.acv .acv-icon {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+  pointer-events: none;
+}
+.acv-world,
+.acv-lines,
+.acv-cards {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.acv-world {
+  width: 0;
+  height: 0;
+}
+.acv .acv-lines {
+  overflow: visible;
+  pointer-events: none;
+}
+.acv-edge,
+.acv-preview {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.acv-stroke {
+  stroke: currentColor;
+  transition: stroke-width 0.15s;
+}
+.acv-hit {
+  stroke: transparent;
+  stroke-width: 17;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.acv marker .acv-quiet {
+  fill: var(--deco);
+}
+.acv marker .acv-main {
+  fill: var(--muted);
+}
+.acv marker .acv-active {
+  fill: var(--accent);
+}
+.acv-edge.acv-quiet {
+  color: var(--deco);
+  stroke-width: 1.55;
+}
+.acv-edge.acv-main {
+  color: var(--muted);
+}
+.acv-edge.acv-active,
+.acv-edge:hover {
+  color: var(--accent);
+  stroke-width: 2.6;
+}
+.acv-error .acv-stroke,
+.acv-dashed {
+  stroke-dasharray: 6 5;
+}
+.acv-preview {
+  stroke: var(--accent);
+  pointer-events: none;
+}
+.acv-card {
+  width: 232px;
+  height: 128px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    var(--shadow-bar);
+  cursor: grab;
+  transition: box-shadow 0.14s;
+}
+.acv-card:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--diagram),
+    var(--shadow-bar);
+}
+.acv-card.acv-selected,
+.acv-card.acv-target {
+  z-index: 1;
+  box-shadow:
+    inset 0 0 0 1.6px var(--accent),
+    0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent),
+    var(--shadow-bar);
+}
+.acv-card.acv-target {
+  outline: 1px dashed var(--muted);
+  outline-offset: 5px;
+}
+.acv-card:active {
+  cursor: grabbing;
+}
+.acv-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 62px;
+  margin: 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.acv-type {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--ok);
+}
+.acv-type .acv-icon {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.8;
+}
+.acv-selected .acv-type {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.acv-name {
+  min-width: 0;
+  flex: 1;
+}
+.acv-name strong {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+.acv-name div {
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 16px;
+  gap: 7px;
+}
+.acv-name span {
+  font: 11px/1 var(--mono);
+  color: var(--quiet);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.acv-name span::after {
+  content: '';
+  width: 1px;
+  height: 9px;
+  background: var(--line-strong);
+}
+.acv .acv-heading button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: -4px;
+  color: var(--quiet);
+  border-radius: 6px;
+}
+.acv-heading button .acv-icon {
+  stroke-width: 3;
+}
+.acv .acv-heading button:hover {
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.acv-body {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 64px;
+  padding: 0 17px 0 14px;
+}
+.acv .acv-body button {
+  font-size: 11px;
+  font-weight: 500;
+  height: 23px;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 7px;
+  color: var(--ok);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.acv .acv-body button:enabled:hover {
+  background: var(--accent-soft);
+  border-color: var(--line-strong);
+}
+.acv-body button i {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.acv-off .acv-body button i {
+  background: none;
+  border: 1px solid currentColor;
+}
+.acv-off .acv-heading,
+.acv-off .acv-body {
+  opacity: 0.58;
+}
+.acv-outputs {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ok);
+}
+.acv-outputs span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+}
+.acv-outputs span:last-child {
+  color: var(--muted);
+}
+.acv-outputs .acv-icon {
+  width: 14px;
+  height: 14px;
+}
+.acv .acv-pin {
+  position: absolute;
+  right: -12px;
+  top: 68px;
+  width: 24px;
+  height: 24px;
+  cursor: crosshair;
+  border-radius: 50%;
+  color: var(--ok);
+}
+.acv .acv-pin::before {
+  content: '';
+  display: block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.6px solid currentColor;
+  background: var(--surface);
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s;
+}
+.acv .acv-pin.acv-input {
+  left: -12px;
+  right: auto;
+  color: var(--muted);
+}
+.acv .acv-pin.acv-on_error {
+  top: 96px;
+  color: var(--fail);
+}
+.acv .acv-pin.acv-on_error::before {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  rotate: 45deg;
+}
+.acv .acv-pin.acv-used::before {
+  background: currentColor;
+  box-shadow: inset 0 0 0 1.5px var(--surface);
+}
+.acv .acv-pin:is(:hover, .acv-start)::before,
+.acv-target .acv-input::before {
+  transform: scale(1.28);
+  background: var(--accent);
+  box-shadow:
+    inset 0 0 0 1.5px var(--surface),
+    0 0 0 4px color-mix(in srgb, var(--text) 12%, transparent);
+}
+.acv-locked .acv-card {
+  cursor: pointer;
+}
+.acv-locked .acv-pin {
+  pointer-events: none;
+}
+.acv-hand,
+.acv-hand .acv-world * {
+  cursor: grab;
+}
+.acv-panning,
+.acv-panning .acv-world * {
+  cursor: grabbing;
+}
+.acv-wiring,
+.acv-wiring .acv-card {
+  cursor: crosshair;
+}
+.acv-panel,
+.acv-menu,
+.acv-map,
+.acv-hint {
+  position: absolute;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-bar);
+  border-radius: 12px;
+}
+.acv-panel {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+  left: 16px;
+  color: var(--muted);
+}
+.acv-tools {
+  flex-direction: column;
+  top: 16px;
+}
+.acv-zoom {
+  bottom: 16px;
+}
+.acv-panel i {
+  display: block;
+  flex: none;
+  width: 20px;
+  height: 1px;
+  margin: 3px 0;
+  background: var(--line);
+}
+.acv-zoom i {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+}
+.acv .acv-panel button {
+  height: 31px;
+  width: 31px;
+  border-radius: 8px;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.acv-panel button:enabled:hover,
+.acv-menu button:enabled:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.acv .acv-panel button[aria-pressed='true'] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.acv .acv-zoom [data-act='reset'] {
+  color: var(--text);
+  width: 48px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.acv-map {
+  width: 154px;
+  height: auto;
+  aspect-ratio: 8/5;
+  right: 16px;
+  bottom: 16px;
+  cursor: crosshair;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+}
+.acv-map path {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.acv-map .acv-block {
+  fill: var(--deco);
+}
+.acv-map .acv-current {
+  fill: var(--accent);
+}
+.acv-map .acv-viewport {
+  stroke: var(--muted);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  fill: var(--diagram);
+  fill-opacity: 0.1;
+}
+.acv-hint {
+  left: 50%;
+  transform: translateX(-50%);
+  top: 16px;
+  padding: 6px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.acv-hint:empty,
+.acv-menu[hidden] {
+  display: none;
+}
+.acv-menu {
+  padding: 5px;
+  min-width: 148px;
+  display: grid;
+  gap: 2px;
+}
+.acv .acv-menu button {
+  height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
+  gap: 10px;
+  justify-content: flex-start;
+  border-radius: 7px;
+}
+.acv-menu .acv-icon {
+  color: var(--muted);
+  width: 16px;
+  height: 16px;
+}
+.acv-menu [data-act='remove'] {
+  margin-top: 4px;
+  position: relative;
+}
+.acv-menu [data-act='remove']::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 9px;
+  right: 9px;
+  height: 1px;
+  background: var(--line);
+}
+@container (width < 600px) {
+  .acv-map {
+    width: 116px;
+    right: 10px;
+    bottom: 10px;
+  }
+  .acv-panel {
+    left: 10px;
+  }
+  .acv-tools {
+    top: 10px;
+  }
+  .acv-zoom {
+    bottom: 10px;
+  }
+}
+@container (width < 380px) {
+  .acv-map {
+    bottom: 64px;
+    width: 96px;
+  }
+}
+@container (height < 310px) {
+  .acv-tools {
+    flex-direction: row;
+  }
+  .acv-tools i {
+    width: 1px;
+    height: 18px;
+  }
+}

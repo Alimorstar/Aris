@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"Z:\Desktop\Aris2")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from aris2.ipc import proto
 from aris2.ipc.client import IpcClient

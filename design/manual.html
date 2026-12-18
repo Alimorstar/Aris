@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Aris · 工作台文档</title>
+    <script src="theme.js"></script>
+    <style>
+      :root {
+        --bg: #fff;
+        --text: #17181c;
+        --line: #e6e7ea;
+        --muted: #656871;
+        --surface: #f7f8f8;
+        color-scheme: light;
+      }
+      :root[data-theme='dark'] {
+        --bg: #101114;
+        --text: #ecedf1;
+        --line: #2a2c32;
+        --muted: #a0a3ab;
+        --surface: #1e1f24;
+        color-scheme: dark;
+      }
+      body {
+        margin: clamp(14px, 3vw, 45px) auto;
+        max-width: 960px;
+        padding: 0 18px;
+        background: var(--bg);
+        color: var(--text);
+        display: grid;
+        grid-template-columns: 195px 1fr;
+        gap: 4vw;
+        font:
+          14px/1.9 'Segoe UI',
+          'Microsoft YaHei UI',
+          sans-serif;
+      }
+      nav {
+        position: sticky;
+        top: 20px;
+        align-self: start;
+        max-height: 88vh;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px;
+      }
+      a {
+        display: block;
+        padding: 4px 10px;
+        color: var(--muted);
+        text-decoration: none;
+        border-radius: 7px;
+      }
+      a:hover,
+      section:target {
+        background: var(--surface);
+        color: var(--text);
+      }
+      h1 {
+        margin: 0 0 14px 20px;
+      }
+      section {
+        padding: 18px 20px;
+        scroll-margin: 30px;
+        border-radius: 12px;
+      }
+      h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+      p {
+        margin: 6px 0 0;
+        color: var(--muted);
+      }
+      main {
+        padding-bottom: 55vh;
+      }
+      @media (max-width: 600px) {
+        body {
+          display: block;
+        }
+        nav {
+          position: static;
+          display: flex;
+          overflow: auto;
+          white-space: nowrap;
+          margin-bottom: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="#overview">总览</a>
+      <a href="#manage">管理</a>
+      <a href="#chain">执行链</a>
+      <a href="#task">任务</a>
+      <a href="#canvas">画布</a>
+      <a href="#node">节点与代码</a>
+      <a href="#links">连接与跳转</a>
+      <a href="#save">检查与保存</a>
+      <a href="#status">状况</a>
+      <a href="#run">运行与停止</a>
+      <a href="#history">运行记录</a>
+      <a href="#logs">日志</a>
+      <a href="#settings">设置</a>
+      <a href="#theme">主题</a>
+      <a href="#connection">连接</a>
+      <a href="#files">导入与导出</a>
+    </nav>
+    <main>
+      <h1>Aris · 工作台文档</h1>
+      <section id="overview">
+        <h2>总览</h2>
+        <p>
+          执行链、当前运行数、最近十条记录中的失败数和下一次计划都会随数据更新。点执行链名称打开管理；点右侧播放或停止图标操作执行链。
+        </p>
+      </section>
+      <section id="manage">
+        <h2>管理</h2>
+        <p>
+          选择执行链，右侧显示每个任务的只读节点图。按住鼠标拖动画面，悬停图标查看节点名称。实线代表成功，虚线代表异常。高亮方块是当前执行节点；点击运行位置可定位，十字按钮将小图复位。编辑任务请点标题旁的铅笔。放大镜可搜索执行链和任务。
+        </p>
+      </section>
+      <section id="chain">
+        <h2>执行链</h2>
+        <p>
+          点编辑器顶部的执行链名称，设置名称、常规或临时类型、是否激活和前置代码。可选手动、每日、间隔或单次计划。每日多个时间用英文逗号分隔，例如
+          08:00, 20:00。时间均为本地时间。
+        </p>
+      </section>
+      <section id="task">
+        <h2>任务</h2>
+        <p>
+          点画布上方的任务标签切换任务，点加号新建。也可点击空白画布查看任务属性。上下箭头更改执行顺序。任务可设置重试次数、激活状态和前置代码。
+        </p>
+      </section>
+      <section id="canvas">
+        <h2>画布</h2>
+        <p>
+          左侧工具依次为选择、平移、新增空节点、新增 Python
+          节点和自动排版。拖动背景或按住空格平移；滚轮以指针为中心缩放。V 选择，H 平移，F 适配，Esc
+          取消连线。右下角小地图可以点击定位。画布锁定仅限制画布手势。
+        </p>
+      </section>
+      <section id="node">
+        <h2>节点与代码</h2>
+        <p>
+          点击节点打开属性，切换空节点或 Python
+          节点。代码框右上的展开按钮进入大编辑区，完成后返回草稿。上下箭头调整默认顺序；拖动位置只改变布局。右键卡片可启停、复制或删除节点。单独启动前需要打开“可单独运行”并保存。
+        </p>
+      </section>
+      <section id="links">
+        <h2>连接与跳转</h2>
+        <p>
+          把右侧圆点拖到另一节点左侧输入点，指定成功跳转。菱形端口和虚线代表异常补救。也可先点输出再点目标。右键显式连线可以断开；删除成功跳转后按任务内顺序继续，浅色线表示此默认顺序。改名不会断开连接。
+        </p>
+      </section>
+      <section id="save">
+        <h2>检查与保存</h2>
+        <p>
+          Ctrl + S 保存整条执行链。工具栏撤销、重做作用于整个草稿；在代码框中 Ctrl + Z
+          只撤销代码。离开未保存的草稿时可选保存、放弃或取消。版本冲突时可保留草稿或另存副本。运行中的执行链使用启动时的版本。
+        </p>
+      </section>
+      <section id="status">
+        <h2>状况</h2>
+        <p>切换运行中、运行记录和日志。用执行链下拉框和搜索框筛选，下载按钮导出当前筛选结果。</p>
+      </section>
+      <section id="run">
+        <h2>运行与停止</h2>
+        <p>
+          本地演示只模拟成功路径，不执行 Python
+          或定时任务。桌面连接使用已保存的执行链。停止请求发出后显示“停止中”，等待运行状态更新。
+        </p>
+      </section>
+      <section id="history">
+        <h2>运行记录</h2>
+        <p>点击记录查看结果详情和对应执行链的日志。记录按开始时间倒序排列；耗时以秒计。</p>
+      </section>
+      <section id="logs">
+        <h2>日志</h2>
+        <p>可以按级别过滤，并点击一行查看完整内容。暂停按钮暂停自动滚动，不会停止执行链。</p>
+      </section>
+      <section id="settings">
+        <h2>设置</h2>
+        <p>动效选择「开启」时始终播放分区过渡；「跟随系统」会响应系统的减少动态效果设置；「关闭」则直接切换。这里也能设置主题、网格吸附和小地图。Ctrl + 左键点击工作台控件会在独立文档中定位到相关章节。</p>
+      </section>
+      <section id="theme">
+        <h2>主题</h2>
+        <p>顶栏日月按钮直接切换亮色和暗色。选择“跟随系统”时，工作台响应系统主题变化。</p>
+      </section>
+      <section id="connection">
+        <h2>连接</h2>
+        <p>
+          浏览器打开时使用本地演示，修改保存在此浏览器的本地存储。桌面版使用 Aris
+          通信桥；未连接时请自行启动后端并刷新。只读状态下不能写入。
+        </p>
+      </section>
+      <section id="files">
+        <h2>导入与导出</h2>
+        <p>
+          更多菜单导出单条执行链，设置中可备份全部执行链。导入 JSON
+          数组时先选择一条。导入结果是停用的新草稿，不覆盖同名链。真实运行前请核对来源和 Python 代码。
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

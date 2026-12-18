@@ -1,21 +1,18 @@
-# ---- 运行产物 ----
-data/logs/
-data/screenshots/
-data/timing/
-data/tasks/_history/
-data/chains/
-data/history/
-data/.temp/
-.temp/
+# ---- 运行期数据：链文件 / 日志 / 截图 / 历史 / 配置，全部不入库 ----
+data/
 
-# ---- 密钥 / 个人配置（绝不入库）----
-data/config.json
+# ---- 临时目录（截图脚本 / 无头浏览器 profile / 审查报告 / 构建中间物）----
+.temp/
 
 # ---- 打包输出 ----
 output/
 build/
 dist/
 *.spec.bak
+
+# ---- 桌面端构建产物 ----
+ArisUI.exe
+design/ArisUI.exe
 
 # ---- 备份 / 迁移临时物 ----
 backup/
@@ -30,9 +27,10 @@ venv/
 # ---- 独立运行时（体积大，不入库）----
 runtime/
 
-# ---- 前端构建产物（若前端落地）----
+# ---- 前端依赖与构建产物 ----
 node_modules/
 web/dist/
+ui/*/dist/
 
 # ---- Tauri 构建产物 ----
 ui/*/src-tauri/target/
